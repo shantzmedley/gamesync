@@ -1,36 +1,17 @@
 #pragma once
 
-#include <cstdint>
-#include <filesystem>
 #include <memory>
-#include <string>
 
-#include "mario/editor/INetworkPlaySession.hpp"
+#include "mario/editor/CommandLine.hpp"
+#include "mario/editor/EditorSession.hpp"
 
 namespace mario::editor {
 
-enum class AutoPlayMode {
-    None,
-    Host,
-    Join
-};
-
-struct EditorRunOptions {
-    int frameLimit = 0;
-    bool persistLevelOnExit = true;
-    bool persistImGuiLayout = true;
-    AutoPlayMode autoPlay = AutoPlayMode::None;
-    std::string joinHost = "127.0.0.1";
-    std::uint16_t port = 7777;
-    std::string windowTitle = "Mario C++ Editor";
-};
-
+// SDL3 + Dear ImGui front end. Owns no editor logic: everything is delegated
+// to the injected EditorSession, which is unit-tested on its own.
 class EditorApp {
 public:
-    EditorApp(
-        std::filesystem::path projectRoot,
-        std::unique_ptr<INetworkPlaySession> playSession,
-        EditorRunOptions options = {});
+    EditorApp(std::unique_ptr<EditorSession> session, EditorRunOptions options = {});
     ~EditorApp();
 
     EditorApp(const EditorApp&) = delete;

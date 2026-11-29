@@ -44,6 +44,7 @@ FetchContent_MakeAvailable(nlohmann_json)
 
 add_library(mario_core
     cpp/src/core/LevelIO.cpp
+    cpp/src/core/LevelStore.cpp
     cpp/src/core/ProjectPaths.cpp
     cpp/src/core/World.cpp
 )
@@ -119,6 +120,10 @@ endif()
 add_library(
     mario_editor_integration
     cpp/src/editor/EditorPlayIntegration.cpp
+    cpp/src/editor/EditorSession.cpp
+    cpp/src/editor/Viewport.cpp
+    cpp/src/editor/CommandLine.cpp
+    cpp/src/editor/NetworkScenarios.cpp
 )
 add_library(Mario::EditorIntegration ALIAS mario_editor_integration)
 target_include_directories(mario_editor_integration PUBLIC cpp/include)
@@ -141,6 +146,17 @@ if(MARIO_BUILD_TESTS)
         MARIO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
     )
     add_test(NAME mario_core_tests COMMAND mario_core_tests)
+
+    add_library(mario_test_support STATIC
+        cpp/tests/support/FakeNetworkPlaySession.cpp
+    )
+    target_include_directories(mario_test_support PUBLIC cpp/tests)
+    target_link_libraries(mario_test_support PUBLIC Mario::EditorIntegration)
+
+    add_executable(mario_editor_tests cpp/tests/EditorTests.cpp)
+    target_link_libraries(mario_editor_tests PRIVATE mario_test_support)
+    add_test(NAME mario_editor_tests COMMAND mario_editor_tests)
+    set_tests_properties(mario_editor_tests PROPERTIES TIMEOUT 20)
 
     add_test(
         NAME mario_cmake_embedding_hygiene

@@ -1,7 +1,6 @@
 #include "EditorApp.hpp"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -13,7 +12,6 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
-#include <vector>
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -24,23 +22,14 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
 
-#include "mario/core/LevelIO.hpp"
-#include "mario/core/ProjectPaths.hpp"
 #include "mario/core/World.hpp"
-#include "mario/editor/EditorPlayIntegration.hpp"
+#include "mario/editor/EditorSession.hpp"
+#include "mario/editor/Viewport.hpp"
 
 namespace mario::editor {
 namespace {
 
-using core::GameObject;
-using core::StableId;
 using core::Vec2;
-
-constexpr float WorldWidth = 1280.0F;
-constexpr float WorldHeight = 672.0F;
-constexpr float GridSize = 32.0F;
-constexpr float ViewAspect = 16.0F / 9.0F;
-constexpr Vec2 CameraPosition{-250.0F, 0.0F};
 
 [[noreturn]] void sdlFailure(const std::string& operation) {
     throw std::runtime_error(operation + ": " + SDL_GetError());
@@ -55,8 +44,8 @@ std::uint8_t colorByte(const float value) {
         std::clamp(value, 0.0F, 1.0F) * 255.0F + 0.5F);
 }
 
-float snapToGrid(const float value) {
-    return std::floor(value / GridSize) * GridSize;
+SDL_FRect toSdl(const ScreenRect rect) {
+    return {rect.x, rect.y, rect.width, rect.height};
 }
 
 struct TextureDestroyer {
@@ -71,16 +60,12 @@ using TexturePtr = std::unique_ptr<SDL_Texture, TextureDestroyer>;
 
 } // namespace
 
+// SDL + ImGui shell. All editor behavior lives in EditorSession; this type only
+// translates input to session calls and draws the session's render data.
 struct EditorApp::Impl {
-    explicit Impl(
-        std::filesystem::path projectRoot,
-        std::unique_ptr<INetworkPlaySession> session,
-        const EditorRunOptions options)
-        : paths(std::move(projectRoot)),
-          playIntegration(
-              world,
-              session ? std::move(session) : createUnavailableNetworkPlaySession()),
-          runOptions(options) {}
+    Impl(std::unique_ptr<EditorSession> editorSession, EditorRunOptions options)
+        : session(std::move(editorSession)),
+          runOptions(std::move(options)) {}
 
     ~Impl() {
         shutdown();
@@ -91,10 +76,10 @@ struct EditorApp::Impl {
             initialize();
             loop();
             int exitCode = 0;
-            if (levelLoaded && runOptions.persistLevelOnExit) {
-                if (!save("Saved level on exit")) {
-                    exitCode = 1;
-                }
+            if (session->levelLoaded() && runOptions.persistLevelOnExit &&
+                !session->save("Saved level on exit")) {
+                std::cerr << session->status() << '\n';
+                exitCode = 1;
             }
             shutdown();
             return exitCode;
@@ -119,7 +104,6 @@ struct EditorApp::Impl {
         if (window == nullptr) {
             sdlFailure("SDL_CreateWindow failed");
         }
-
         renderer = SDL_CreateRenderer(window, nullptr);
         if (renderer == nullptr) {
             sdlFailure("SDL_CreateRenderer failed");
@@ -154,59 +138,15 @@ struct EditorApp::Impl {
         }
         imguiRendererInitialized = true;
 
-        spriteSheet = loadTexture(paths.spriteSheet());
-        loadLevel();
-        initialized = true;
+        spriteSheet = loadTexture(session->paths().spriteSheet());
+        session->loadLevel();
 
         portInput = runOptions.port;
         std::snprintf(hostInput, sizeof(hostInput), "%s", runOptions.joinHost.c_str());
         if (runOptions.autoPlay == AutoPlayMode::Host) {
-            startHost();
+            session->startHost(runOptions.port);
         } else if (runOptions.autoPlay == AutoPlayMode::Join) {
-            startJoin();
-        }
-    }
-
-    bool canStartPlay() const {
-        return levelLoaded && playIntegration.available() && !playIntegration.running();
-    }
-
-    std::uint16_t clampedPort() const {
-        return static_cast<std::uint16_t>(std::clamp(portInput, 1, 65535));
-    }
-
-    void onPlayStarted() {
-        pendingTile.reset();
-        playElapsedSeconds = 0.0;
-        status = playIntegration.status();
-    }
-
-    void startLocalPlay() {
-        std::string error;
-        if (playIntegration.startLocalHost(error)) {
-            onPlayStarted();
-        } else {
-            status = error.empty() ? "Unable to start play session" : error;
-        }
-    }
-
-    void startHost() {
-        std::string error;
-        if (playIntegration.startLocalHost(error, clampedPort())) {
-            onPlayStarted();
-            status = "Hosting on port " + std::to_string(clampedPort()) +
-                "; waiting for another player to join";
-        } else {
-            status = error.empty() ? "Unable to host" : error;
-        }
-    }
-
-    void startJoin() {
-        std::string error;
-        if (playIntegration.startClient(hostInput, clampedPort(), error)) {
-            onPlayStarted();
-        } else {
-            status = error.empty() ? "Unable to join" : error;
+            session->startJoin(runOptions.joinHost, runOptions.port);
         }
     }
 
@@ -223,11 +163,7 @@ struct EditorApp::Impl {
         std::unique_ptr<stbi_uc, decltype(freePixels)> ownedPixels(pixels, freePixels);
 
         TexturePtr texture{SDL_CreateTexture(
-            renderer,
-            SDL_PIXELFORMAT_RGBA32,
-            SDL_TEXTUREACCESS_STATIC,
-            width,
-            height)};
+            renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, width, height)};
         if (!texture) {
             sdlFailure("SDL_CreateTexture for spritesheet failed");
         }
@@ -239,20 +175,6 @@ struct EditorApp::Impl {
         spriteSheetWidth = width;
         spriteSheetHeight = height;
         return texture;
-    }
-
-    void loadLevel() {
-        try {
-            world = core::LevelIO::loadFile(paths.levelFile(), paths);
-            levelLoaded = true;
-            if (!world.objects().empty()) {
-                selectedObject = world.objects().front().id;
-            }
-            status = "Loaded " + std::to_string(world.objects().size()) + " objects";
-        } catch (const std::exception& error) {
-            levelLoaded = false;
-            status = std::string("Level load failed: ") + error.what();
-        }
     }
 
     void loop() {
@@ -276,13 +198,20 @@ struct EditorApp::Impl {
                 }
             }
 
-            pumpPlaySession(deltaSeconds);
+            session->update(deltaSeconds);
 
             ImGui_ImplSDLRenderer3_NewFrame();
             ImGui_ImplSDL3_NewFrame();
             ImGui::NewFrame();
 
-            handleEscape();
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && session->handleEscape()) {
+                done = true;
+            }
+            if (!ImGui::GetIO().WantTextInput &&
+                (ImGui::IsKeyPressed(ImGuiKey_Delete, false) ||
+                 ImGui::IsKeyPressed(ImGuiKey_Backspace, false))) {
+                session->deleteSelected();
+            }
             renderDockspace();
             renderInspector();
             renderPalette();
@@ -296,50 +225,22 @@ struct EditorApp::Impl {
             SDL_RenderPresent(renderer);
 
             ++renderedFrames;
-            if (runOptions.frameLimit > 0 &&
-                renderedFrames >= runOptions.frameLimit) {
-                done = true;
-            }
-            if (quitRequested) {
+            if (runOptions.frameLimit > 0 && renderedFrames >= runOptions.frameLimit) {
                 done = true;
             }
         }
     }
 
-    void handleEscape() {
-        if (!ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-            return;
-        }
-        if (playIntegration.running()) {
-            playIntegration.stop();
-            status = "Play stopped";
-        } else {
-            quitRequested = true;
-        }
-    }
-
-    void pumpPlaySession(const float deltaSeconds) {
-        playIntegration.pump(deltaSeconds);
-        if (playIntegration.running()) {
-            playElapsedSeconds += deltaSeconds;
-        }
-        for (const auto& event : playIntegration.drainEvents()) {
-            if (!event.message.empty()) {
-                status = event.message;
-            }
-        }
+    std::uint16_t clampedPort() const {
+        return static_cast<std::uint16_t>(std::clamp(portInput, 1, 65535));
     }
 
     void renderDockspace() {
-        ImGuiWindowFlags flags =
-            ImGuiWindowFlags_MenuBar |
-            ImGuiWindowFlags_NoDocking |
-            ImGuiWindowFlags_NoTitleBar |
-            ImGuiWindowFlags_NoCollapse |
-            ImGuiWindowFlags_NoResize |
-            ImGuiWindowFlags_NoMove |
-            ImGuiWindowFlags_NoBringToFrontOnFocus |
-            ImGuiWindowFlags_NoNavFocus;
+        const ImGuiWindowFlags flags =
+            ImGuiWindowFlags_MenuBar | ImGuiWindowFlags_NoDocking |
+            ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+            ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+            ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus;
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(viewport->WorkPos);
         ImGui::SetNextWindowSize(viewport->WorkSize);
@@ -352,24 +253,27 @@ struct EditorApp::Impl {
 
         if (ImGui::BeginMenuBar()) {
             if (ImGui::Button("Save")) {
-                save("Saved level");
+                session->save();
             }
             ImGui::SameLine();
 
-            const bool canPlay = canStartPlay();
-            ImGui::BeginDisabled(!canPlay);
+            ImGui::BeginDisabled(!session->canStartPlay());
             if (ImGui::Button("Play")) {
-                startLocalPlay();
+                session->startLocalPlay();
             }
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                ImGui::SetTooltip("Run a private local session on a random port");
+                ImGui::SetTooltip(
+                    "%s",
+                    session->playAvailable()
+                        ? "Run a private local session on a random port"
+                        : session->playStatus().c_str());
             }
             ImGui::SameLine();
             ImGui::SetNextItemWidth(70.0F);
             ImGui::InputInt("Port", &portInput, 0, 0);
             ImGui::SameLine();
             if (ImGui::Button("Host")) {
-                startHost();
+                session->startHost(clampedPort());
             }
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                 ImGui::SetTooltip("Act as the server on this port; other editors can Join");
@@ -379,46 +283,31 @@ struct EditorApp::Impl {
             ImGui::InputText("Address", hostInput, sizeof(hostInput));
             ImGui::SameLine();
             if (ImGui::Button("Join")) {
-                startJoin();
+                session->startJoin(hostInput, clampedPort());
             }
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                 ImGui::SetTooltip("Connect as a client to Address:Port");
             }
             ImGui::EndDisabled();
-            if (!canPlay && !playIntegration.available() &&
-                ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                ImGui::SetTooltip("%s", playIntegration.status().c_str());
-            }
 
             ImGui::SameLine();
-            ImGui::BeginDisabled(!playIntegration.running());
+            ImGui::BeginDisabled(!session->playing());
             if (ImGui::Button("Stop")) {
-                playIntegration.stop();
-                status = playIntegration.status();
+                session->stopPlay();
             }
             ImGui::EndDisabled();
-            if (!playIntegration.running() &&
-                ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                ImGui::SetTooltip("%s", playIntegration.status().c_str());
-            }
 
             ImGui::SameLine();
             ImGui::Separator();
             ImGui::SameLine();
-            ImGui::TextUnformatted(status.c_str());
+            ImGui::TextUnformatted(session->status().c_str());
+            const auto playState = session->playState();
             ImGui::SameLine();
-            const auto playState = playIntegration.state();
-            const char* mode = playState.role == PlaySessionRole::Host
-                ? "Host"
-                : "Client";
-            const auto playerCount = playIntegration.running()
-                ? playIntegration.runtimePlayers().size()
-                : std::size_t{0};
             ImGui::TextDisabled(
                 "| %zu objects | %s | players:%zu",
-                world.objects().size(),
-                mode,
-                playerCount);
+                session->world().objects().size(),
+                playState.role == PlaySessionRole::Host ? "Host" : "Client",
+                session->renderPlayers().size());
             if (playState.port != 0) {
                 ImGui::SameLine();
                 ImGui::TextDisabled(
@@ -436,17 +325,13 @@ struct EditorApp::Impl {
             if (!playState.latestError.empty()) {
                 ImGui::SameLine();
                 ImGui::TextColored(
-                    ImVec4(1.0F, 0.35F, 0.30F, 1.0F),
-                    "| %s",
-                    playState.latestError.c_str());
+                    ImVec4(1.0F, 0.35F, 0.30F, 1.0F), "| %s", playState.latestError.c_str());
             }
             ImGui::EndMenuBar();
         }
 
         ImGui::DockSpace(
-            initializeDockLayout(),
-            ImVec2(0.0F, 0.0F),
-            ImGuiDockNodeFlags_PassthruCentralNode);
+            initializeDockLayout(), ImVec2(0.0F, 0.0F), ImGuiDockNodeFlags_PassthruCentralNode);
         ImGui::End();
     }
 
@@ -460,7 +345,6 @@ struct EditorApp::Impl {
                     static_cast<int>(ImGuiDockNodeFlags_DockSpace) |
                     static_cast<int>(ImGuiDockNodeFlags_PassthruCentralNode)));
             ImGui::DockBuilderSetNodeSize(dockspaceId, ImGui::GetMainViewport()->WorkSize);
-
             ImGuiID center = dockspaceId;
             const ImGuiID palette = ImGui::DockBuilderSplitNode(
                 center, ImGuiDir_Left, 0.22F, nullptr, &center);
@@ -476,7 +360,7 @@ struct EditorApp::Impl {
 
     void renderInspector() {
         ImGui::Begin("Inspector");
-        GameObject* selected = selectedObject ? world.find(*selectedObject) : nullptr;
+        core::GameObject* selected = session->selectedObject();
         if (selected == nullptr) {
             ImGui::TextDisabled("No object selected");
             ImGui::End();
@@ -492,12 +376,10 @@ struct EditorApp::Impl {
         ImGui::Text("Z index: %d", selected->zIndex);
 
         if (auto* sprite = selected->spriteRenderer()) {
-            float tint[4] = {
-                sprite->tint.r, sprite->tint.g, sprite->tint.b, sprite->tint.a
-            };
+            float tint[4] = {sprite->tint.r, sprite->tint.g, sprite->tint.b, sprite->tint.a};
             if (ImGui::ColorEdit4("Sprite Tint", tint)) {
                 sprite->tint = {tint[0], tint[1], tint[2], tint[3]};
-                status = "Edited sprite tint";
+                session->setStatus("Edited sprite tint");
             }
         } else {
             ImGui::TextDisabled("Selected object has no SpriteRenderer");
@@ -505,7 +387,7 @@ struct EditorApp::Impl {
 
         ImGui::Separator();
         ImGui::TextUnformatted("Movement");
-        ImGui::BeginDisabled(playIntegration.running());
+        ImGui::BeginDisabled(session->editingLocked());
         if (auto* movement = selected->movement()) {
             int pattern = movement->pattern == core::MovementPattern::Horizontal ? 0 : 1;
             const char* patterns[] = {"Horizontal", "Vertical"};
@@ -513,24 +395,26 @@ struct EditorApp::Impl {
                 movement->pattern = pattern == 0
                     ? core::MovementPattern::Horizontal
                     : core::MovementPattern::Vertical;
-                status = "Edited movement pattern";
+                session->setStatus("Edited movement pattern");
             }
             if (ImGui::DragFloat("Distance", &movement->distance, 1.0F, 0.0F, 1024.0F, "%.0f")) {
                 movement->distance = std::max(0.0F, movement->distance);
-                status = "Edited movement distance";
+                session->setStatus("Edited movement distance");
             }
             if (ImGui::DragFloat("Speed", &movement->speed, 1.0F, 0.0F, 1024.0F, "%.0f")) {
                 movement->speed = std::max(0.0F, movement->speed);
-                status = "Edited movement speed";
+                session->setStatus("Edited movement speed");
             }
             ImGui::TextDisabled("Moves back and forth while Play runs");
             if (ImGui::Button("Remove Movement")) {
-                world.removeMovement(*selected);
-                status = "Removed movement";
+                session->removeMovementFromSelected();
             }
         } else if (ImGui::Button("Add Movement")) {
-            world.addMovement(*selected);
-            status = "Added movement to object " + std::to_string(selected->id);
+            session->addMovementToSelected();
+        }
+        ImGui::Separator();
+        if (ImGui::Button("Delete Sprite")) {
+            session->deleteSelected();
         }
         ImGui::EndDisabled();
         ImGui::End();
@@ -562,11 +446,7 @@ struct EditorApp::Impl {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.25F, 0.65F, 0.30F, 1.0F));
             }
             if (ImGui::ImageButton(
-                    "tile",
-                    textureId(spriteSheet.get()),
-                    ImVec2(buttonSize, buttonSize),
-                    uv0,
-                    uv1)) {
+                    "tile", textureId(spriteSheet.get()), ImVec2(buttonSize, buttonSize), uv0, uv1)) {
                 clickedTile = index;
             }
             if (isSelected) {
@@ -587,25 +467,19 @@ struct EditorApp::Impl {
         ImGui::Begin("tsea");
         ImGui::TextUnformatted("Spritesheet palette");
         ImGui::TextDisabled("Choose a tile, then click Game Viewport");
-        ImGui::BeginDisabled(playIntegration.running());
-
-        if (const auto clicked = drawTileGrid("place", pendingTile)) {
-            pendingTile = *clicked;
-            status = "Tile " + std::to_string(*clicked) + " selected; click the viewport to place";
+        ImGui::BeginDisabled(session->editingLocked());
+        if (const auto clicked = drawTileGrid("place", session->pendingTile())) {
+            session->beginPlacement(*clicked);
         }
-        if (pendingTile.has_value()) {
-            if (ImGui::Button("Cancel placement")) {
-                pendingTile.reset();
-                status = "Placement cancelled";
-            }
+        if (session->pendingTile() && ImGui::Button("Cancel placement")) {
+            session->cancelPlacement();
         }
 
         ImGui::Separator();
         ImGui::TextUnformatted("Player sprite");
         ImGui::TextDisabled("Used for every player during Play/Host/Join");
-        if (const auto clicked = drawTileGrid("player", world.playerTile())) {
-            world.setPlayerTile(*clicked);
-            status = "Player sprite set to tile " + std::to_string(*clicked);
+        if (const auto clicked = drawTileGrid("player", session->world().playerTile())) {
+            session->setPlayerTile(*clicked);
         }
         ImGui::EndDisabled();
         ImGui::End();
@@ -617,11 +491,7 @@ struct EditorApp::Impl {
         }
         viewportTarget.reset();
         viewportTarget = TexturePtr{SDL_CreateTexture(
-            renderer,
-            SDL_PIXELFORMAT_RGBA8888,
-            SDL_TEXTUREACCESS_TARGET,
-            width,
-            height)};
+            renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, width, height)};
         if (!viewportTarget) {
             sdlFailure("SDL_CreateTexture for Game Viewport failed");
         }
@@ -630,224 +500,106 @@ struct EditorApp::Impl {
         viewportHeight = height;
     }
 
-    void renderWorld() {
+    void drawSprite(
+        const ViewportProjection& projection,
+        const core::Vec2 position,
+        const core::Vec2 size,
+        const std::array<core::Vec2, 4>& coordinates,
+        const core::Color tint,
+        SDL_FRect& destination) {
+        const auto source = textureSourceRect(coordinates, spriteSheetWidth, spriteSheetHeight);
+        const SDL_FRect sdlSource{source.x, source.y, source.width, source.height};
+        destination = toSdl(projection.worldToScreen(position, size));
+        SDL_SetTextureColorMod(
+            spriteSheet.get(), colorByte(tint.r), colorByte(tint.g), colorByte(tint.b));
+        SDL_SetTextureAlphaMod(spriteSheet.get(), colorByte(tint.a));
+        SDL_RenderTexture(renderer, spriteSheet.get(), &sdlSource, &destination);
+    }
+
+    void renderWorld(const std::optional<Vec2> hover) {
         if (!SDL_SetRenderTarget(renderer, viewportTarget.get())) {
             sdlFailure("SDL_SetRenderTarget failed");
         }
         SDL_SetRenderDrawColor(renderer, 31, 35, 42, 255);
         SDL_RenderClear(renderer);
 
-        const float scaleX = static_cast<float>(viewportWidth) / WorldWidth;
-        const float scaleY = static_cast<float>(viewportHeight) / WorldHeight;
-
+        const ViewportProjection projection{
+            static_cast<float>(viewportWidth), static_cast<float>(viewportHeight)};
         SDL_SetRenderDrawColor(renderer, 61, 67, 78, 255);
-        const float firstX = std::floor(CameraPosition.x / GridSize) * GridSize;
-        const float lastX = CameraPosition.x + WorldWidth;
-        for (float worldX = firstX; worldX <= lastX; worldX += GridSize) {
-            const float screenX = (worldX - CameraPosition.x) * scaleX;
-            SDL_RenderLine(renderer, screenX, 0.0F, screenX, static_cast<float>(viewportHeight));
-        }
-        const float firstY = std::floor(CameraPosition.y / GridSize) * GridSize;
-        const float lastY = CameraPosition.y + WorldHeight;
-        for (float worldY = firstY; worldY <= lastY; worldY += GridSize) {
-            const float screenY =
-                static_cast<float>(viewportHeight) - (worldY - CameraPosition.y) * scaleY;
-            SDL_RenderLine(renderer, 0.0F, screenY, static_cast<float>(viewportWidth), screenY);
+        for (const auto& line : projection.gridLines(GridSize)) {
+            SDL_RenderLine(renderer, line.x1, line.y1, line.x2, line.y2);
         }
 
-        std::vector<const GameObject*> sorted;
-        sorted.reserve(world.objects().size());
-        for (const auto& object : world.objects()) {
-            if (object.spriteRenderer() != nullptr) {
-                sorted.push_back(&object);
+        const bool playing = session->playing();
+        for (const auto& sprite : session->renderSprites(hover)) {
+            SDL_FRect destination{};
+            drawSprite(
+                projection, sprite.position, sprite.size,
+                sprite.textureCoordinates, sprite.tint, destination);
+            if (sprite.selected) {
+                SDL_SetRenderDrawColor(renderer, 255, 210, 60, 255);
+                SDL_RenderRect(renderer, &destination);
+            } else if (sprite.hasMovement && !playing) {
+                SDL_SetRenderDrawColor(renderer, 90, 170, 255, 255);
+                SDL_RenderRect(renderer, &destination);
             }
         }
-        std::stable_sort(
-            sorted.begin(),
-            sorted.end(),
-            [](const GameObject* left, const GameObject* right) {
-                if (left->zIndex != right->zIndex) {
-                    return left->zIndex < right->zIndex;
-                }
-                return left->id < right->id;
-            });
 
-        for (const auto* object : sorted) {
-            drawObject(*object, scaleX, scaleY);
-        }
-
-        drawRuntimePlayers(scaleX, scaleY);
-
-        if (pendingTile.has_value() && hoverWorld.has_value()) {
-            GameObject preview;
-            preview.transform.position = {
-                snapToGrid(hoverWorld->x),
-                snapToGrid(hoverWorld->y)
-            };
-            preview.transform.scale = {32.0F, 32.0F};
-            core::SpriteRenderer sprite;
-            sprite.sprite.textureCoordinates = core::spriteCoordinatesForTile(*pendingTile);
-            sprite.tint.a = 0.55F;
-            preview.components.emplace_back(sprite);
-            drawObject(preview, scaleX, scaleY);
-        }
-
-        SDL_SetRenderTarget(renderer, nullptr);
-    }
-
-    void drawRuntimePlayers(const float scaleX, const float scaleY) {
-        if (!playIntegration.running()) {
-            return;
-        }
-        const auto coordinates = core::spriteCoordinatesForTile(world.playerTile());
-        for (const auto& player : playIntegration.runtimePlayers()) {
-            GameObject proxy;
-            proxy.transform.position = {player.x, player.y};
-            proxy.transform.scale = {player.size, player.size};
-            core::SpriteRenderer sprite;
-            sprite.sprite.textureCoordinates = coordinates;
-            // Local player keeps the true sprite colors; remote players get a stable tint.
-            if (!player.local) {
-                sprite.tint = {
-                    static_cast<float>(player.red) / 255.0F,
-                    static_cast<float>(player.green) / 255.0F,
-                    static_cast<float>(player.blue) / 255.0F,
-                    1.0F
-                };
-            }
-            proxy.components.emplace_back(sprite);
-            const auto destination = drawObject(proxy, scaleX, scaleY);
+        for (const auto& player : session->renderPlayers()) {
+            SDL_FRect destination{};
+            drawSprite(
+                projection, player.position, {player.size, player.size},
+                player.textureCoordinates, player.tint, destination);
             if (player.local) {
                 SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
                 SDL_RenderRect(renderer, &destination);
             }
         }
-    }
-
-    SDL_FRect drawObject(const GameObject& object, const float scaleX, const float scaleY) {
-        const auto* sprite = object.spriteRenderer();
-        if (sprite == nullptr) {
-            return {};
-        }
-
-        Vec2 position = object.transform.position;
-        if (playIntegration.running()) {
-            if (const auto* movement = object.movement()) {
-                const auto offset = core::movementOffset(*movement, playElapsedSeconds);
-                position.x += offset.x;
-                position.y += offset.y;
-            }
-        }
-
-        float minU = std::numeric_limits<float>::max();
-        float maxU = std::numeric_limits<float>::lowest();
-        float minV = std::numeric_limits<float>::max();
-        float maxV = std::numeric_limits<float>::lowest();
-        for (const auto coordinate : sprite->sprite.textureCoordinates) {
-            minU = std::min(minU, coordinate.x);
-            maxU = std::max(maxU, coordinate.x);
-            minV = std::min(minV, coordinate.y);
-            maxV = std::max(maxV, coordinate.y);
-        }
-
-        const SDL_FRect source{
-            minU * static_cast<float>(spriteSheetWidth),
-            (1.0F - maxV) * static_cast<float>(spriteSheetHeight),
-            (maxU - minU) * static_cast<float>(spriteSheetWidth),
-            (maxV - minV) * static_cast<float>(spriteSheetHeight)
-        };
-        const SDL_FRect destination{
-            (position.x - CameraPosition.x) * scaleX,
-            static_cast<float>(viewportHeight) -
-                (position.y - CameraPosition.y + object.transform.scale.y) * scaleY,
-            object.transform.scale.x * scaleX,
-            object.transform.scale.y * scaleY
-        };
-
-        SDL_SetTextureColorMod(
-            spriteSheet.get(),
-            colorByte(sprite->tint.r),
-            colorByte(sprite->tint.g),
-            colorByte(sprite->tint.b));
-        SDL_SetTextureAlphaMod(spriteSheet.get(), colorByte(sprite->tint.a));
-        SDL_RenderTexture(renderer, spriteSheet.get(), &source, &destination);
-
-        if (selectedObject.has_value() && object.id == *selectedObject) {
-            SDL_SetRenderDrawColor(renderer, 255, 210, 60, 255);
-            SDL_RenderRect(renderer, &destination);
-        } else if (!playIntegration.running() && object.movement() != nullptr) {
-            SDL_SetRenderDrawColor(renderer, 90, 170, 255, 255);
-            SDL_RenderRect(renderer, &destination);
-        }
-        return destination;
+        SDL_SetRenderTarget(renderer, nullptr);
     }
 
     void renderGameViewport() {
         ImGui::Begin(
             "Game Viewport",
             nullptr,
-            ImGuiWindowFlags_NoScrollbar |
-                ImGuiWindowFlags_NoScrollWithMouse |
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                 ImGuiWindowFlags_NoNavInputs);
 
-        ImVec2 available = ImGui::GetContentRegionAvail();
-        available.x = std::max(available.x, 1.0F);
-        available.y = std::max(available.y, 1.0F);
-        ImVec2 displaySize{available.x, available.x / ViewAspect};
-        if (displaySize.y > available.y) {
-            displaySize.y = available.y;
-            displaySize.x = displaySize.y * ViewAspect;
-        }
-
+        const ImVec2 available = ImGui::GetContentRegionAvail();
+        const auto fitted = fitViewport(available.x, available.y);
+        const ImVec2 displaySize{fitted.width, fitted.height};
         const ImVec2 cursor = ImGui::GetCursorPos();
-        ImGui::SetCursorPos(ImVec2{
-            cursor.x + (available.x - displaySize.x) * 0.5F,
-            cursor.y + (available.y - displaySize.y) * 0.5F
-        });
+        ImGui::SetCursorPos(ImVec2{cursor.x + fitted.offsetX, cursor.y + fitted.offsetY});
 
         ensureViewportTarget(
             std::max(1, static_cast<int>(std::round(displaySize.x))),
             std::max(1, static_cast<int>(std::round(displaySize.y))));
-        renderWorld();
+        renderWorld(hoverWorld);
         ImGui::Image(textureId(viewportTarget.get()), displaySize);
 
         const bool hovered = ImGui::IsItemHovered();
-        const bool focused =
-            ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-        if (playIntegration.running()) {
-            submitViewportInput(hovered, focused);
+        const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+        if (session->playing()) {
+            ViewportInputState input;
+            input.hovered = hovered;
+            input.focused = focused;
+            input.moveRight = ImGui::IsKeyDown(ImGuiKey_D) || ImGui::IsKeyDown(ImGuiKey_RightArrow);
+            input.moveLeft = ImGui::IsKeyDown(ImGuiKey_A) || ImGui::IsKeyDown(ImGuiKey_LeftArrow);
+            input.moveUp = ImGui::IsKeyDown(ImGuiKey_W) || ImGui::IsKeyDown(ImGuiKey_UpArrow);
+            input.moveDown = ImGui::IsKeyDown(ImGuiKey_S) || ImGui::IsKeyDown(ImGuiKey_DownArrow);
+            session->submitInput(input);
         }
+
         if (hovered) {
             const ImVec2 topLeft = ImGui::GetItemRectMin();
             const ImVec2 mouse = ImGui::GetMousePos();
-            const float normalizedX =
-                std::clamp((mouse.x - topLeft.x) / displaySize.x, 0.0F, 1.0F);
-            const float normalizedY =
-                std::clamp((mouse.y - topLeft.y) / displaySize.y, 0.0F, 1.0F);
-            hoverWorld = Vec2{
-                CameraPosition.x + normalizedX * WorldWidth,
-                CameraPosition.y + (1.0F - normalizedY) * WorldHeight
-            };
-
+            const ViewportProjection projection{displaySize.x, displaySize.y};
+            hoverWorld = projection.screenToWorld(mouse.x - topLeft.x, mouse.y - topLeft.y);
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                if (playIntegration.running()) {
-                    status = "Editing is locked while Play is running";
-                } else if (pendingTile.has_value() && levelLoaded) {
-                    auto& placed = world.createSpriteObject(
-                        *pendingTile,
-                        {snapToGrid(hoverWorld->x), snapToGrid(hoverWorld->y)},
-                        paths.spriteSheet());
-                    selectedObject = placed.id;
-                    status =
-                        "Placed object " + std::to_string(placed.id) + " on the 32-unit grid";
-                    pendingTile.reset();
-                } else {
-                    selectAt(*hoverWorld);
-                }
+                session->clickAt(*hoverWorld);
             }
-            if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && pendingTile.has_value()) {
-                pendingTile.reset();
-                status = "Placement cancelled";
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+                session->cancelPlacement();
             }
         } else {
             hoverWorld.reset();
@@ -855,83 +607,13 @@ struct EditorApp::Impl {
         ImGui::End();
     }
 
-    void submitViewportInput(const bool hovered, const bool focused) {
-        ViewportInputState input;
-        input.hovered = hovered;
-        input.focused = focused;
-        input.moveRight =
-            ImGui::IsKeyDown(ImGuiKey_D) ||
-            ImGui::IsKeyDown(ImGuiKey_RightArrow);
-        input.moveLeft =
-            ImGui::IsKeyDown(ImGuiKey_A) ||
-            ImGui::IsKeyDown(ImGuiKey_LeftArrow);
-        input.moveUp =
-            ImGui::IsKeyDown(ImGuiKey_W) ||
-            ImGui::IsKeyDown(ImGuiKey_UpArrow);
-        input.moveDown =
-            ImGui::IsKeyDown(ImGuiKey_S) ||
-            ImGui::IsKeyDown(ImGuiKey_DownArrow);
-        playIntegration.submitViewportInput(input);
-    }
-
-    void selectAt(const Vec2 worldPosition) {
-        std::vector<const GameObject*> candidates;
-        for (const auto& object : world.objects()) {
-            if (object.spriteRenderer() == nullptr) {
-                continue;
-            }
-            const auto& position = object.transform.position;
-            const auto& scale = object.transform.scale;
-            if (worldPosition.x >= position.x &&
-                worldPosition.x <= position.x + scale.x &&
-                worldPosition.y >= position.y &&
-                worldPosition.y <= position.y + scale.y) {
-                candidates.push_back(&object);
-            }
-        }
-        if (candidates.empty()) {
-            selectedObject.reset();
-            status = "Selection cleared";
-            return;
-        }
-        std::stable_sort(
-            candidates.begin(),
-            candidates.end(),
-            [](const GameObject* left, const GameObject* right) {
-                if (left->zIndex != right->zIndex) {
-                    return left->zIndex > right->zIndex;
-                }
-                return left->id > right->id;
-            });
-        selectedObject = candidates.front()->id;
-        status = "Selected object " + std::to_string(*selectedObject);
-    }
-
-    bool save(const std::string& successMessage) {
-        if (!levelLoaded) {
-            status = "Save disabled because the level did not load successfully";
-            std::cerr << status << '\n';
-            return false;
-        }
-        try {
-            core::LevelIO::saveFile(paths.levelFile(), world, paths);
-            status = successMessage;
-            return true;
-        } catch (const std::exception& error) {
-            status = std::string("Save failed: ") + error.what();
-            std::cerr << status << '\n';
-            return false;
-        }
-    }
-
     void shutdown() noexcept {
         if (shutdownComplete) {
             return;
         }
         shutdownComplete = true;
-
-        if (playIntegration.running()) {
-            playIntegration.stop();
+        if (session->playing()) {
+            session->stopPlay();
         }
         viewportTarget.reset();
         spriteSheet.reset();
@@ -961,9 +643,8 @@ struct EditorApp::Impl {
         }
     }
 
-    core::ProjectPaths paths;
-    core::World world;
-    EditorPlayIntegration playIntegration;
+    std::unique_ptr<EditorSession> session;
+    EditorRunOptions runOptions;
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
     TexturePtr spriteSheet;
@@ -972,33 +653,19 @@ struct EditorApp::Impl {
     int spriteSheetHeight = 0;
     int viewportWidth = 0;
     int viewportHeight = 0;
-    EditorRunOptions runOptions;
     std::string imguiIniPath;
-    std::optional<StableId> selectedObject;
-    std::optional<std::size_t> pendingTile;
     std::optional<Vec2> hoverWorld;
-    double playElapsedSeconds = 0.0;
     int portInput = 7777;
     char hostInput[128] = "127.0.0.1";
-    std::string status = "Initializing";
-    bool levelLoaded = false;
-    bool initialized = false;
     bool sdlInitialized = false;
     bool imguiContextCreated = false;
     bool imguiPlatformInitialized = false;
     bool imguiRendererInitialized = false;
     bool shutdownComplete = false;
-    bool quitRequested = false;
 };
 
-EditorApp::EditorApp(
-    std::filesystem::path projectRoot,
-    std::unique_ptr<INetworkPlaySession> playSession,
-    const EditorRunOptions options)
-    : impl_(std::make_unique<Impl>(
-          std::move(projectRoot),
-          std::move(playSession),
-          options)) {}
+EditorApp::EditorApp(std::unique_ptr<EditorSession> session, EditorRunOptions options)
+    : impl_(std::make_unique<Impl>(std::move(session), std::move(options))) {}
 
 EditorApp::~EditorApp() = default;
 

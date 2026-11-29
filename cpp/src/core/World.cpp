@@ -111,6 +111,17 @@ bool World::removeMovement(GameObject& object) {
     return true;
 }
 
+bool World::removeObject(const StableId id) {
+    const auto found = std::find_if(
+        objects_.begin(), objects_.end(),
+        [id](const GameObject& object) { return object.id == id; });
+    if (found == objects_.end()) {
+        return false;
+    }
+    objects_.erase(found);
+    return true;
+}
+
 std::size_t World::playerTile() const {
     if (documentMetadata.is_object()) {
         const auto found = documentMetadata.find("playerTile");

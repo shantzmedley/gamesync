@@ -103,6 +103,7 @@ public:
 
     Movement& addMovement(GameObject& object);
     bool removeMovement(GameObject& object);
+    bool removeObject(StableId id);
 
     [[nodiscard]] std::size_t playerTile() const;
     void setPlayerTile(std::size_t tileIndex);
