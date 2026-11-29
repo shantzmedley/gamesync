@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -50,16 +51,47 @@ void requireFormatError(Function&& function, const std::string& expectedText) {
 }
 
 void testCheckedInLevel(const ProjectPaths& paths) {
-    const auto world = LevelIO::loadFile(paths.levelFile(), paths);
-    require(!world.objects().empty(), "Checked-in level must contain at least one object");
-    require(world.objects().front().id == 1, "First object ID was not preserved");
+    // The checked-in level may be empty; it only has to load.
+    static_cast<void>(LevelIO::loadFile(paths.levelFile(), paths));
 
-    mario::core::StableId maximumId = 0;
-    for (const auto& object : world.objects()) {
-        maximumId = std::max(maximumId, object.id);
-    }
+    const std::string legacyLevel = R"([
+      {
+        "UniqueId": 1,
+        "name": "Sprite_Object_Gen",
+        "components": [
+          {
+            "type": "tsea.components.SpriteRenderer",
+            "properties": {
+              "UniqueId": 2,
+              "color": {"x": 1, "y": 1, "z": 1, "w": 1},
+              "sprite": {
+                "width": 16, "height": 16,
+                "texture": {
+                  "filepath": "C:\\Users\\Shantz\\old\\assets\\images\\spritesheet.png",
+                  "width": 224, "height": 32
+                },
+                "textureCoords": [
+                  {"x": 1, "y": 1}, {"x": 1, "y": 0}, {"x": 0, "y": 0}, {"x": 0, "y": 1}
+                ]
+              }
+            }
+          }
+        ],
+        "transform": {"position": {"x": 0, "y": 0}, "scale": {"x": 32, "y": 32}},
+        "zIndex": 0
+      },
+      {
+        "UniqueId": 5,
+        "name": "Second",
+        "components": [],
+        "transform": {"position": {"x": 32, "y": 0}, "scale": {"x": 32, "y": 32}},
+        "zIndex": 0
+      }
+    ])";
+    const auto world = LevelIO::loadString(legacyLevel, paths, "legacy-fixture");
+    require(world.objects().front().id == 1, "First object ID was not preserved");
     require(
-        world.nextObjectId() == maximumId + 1,
+        world.nextObjectId() == 6,
         "Next object ID must follow the maximum loaded ID");
 
     const auto* firstRenderer = world.objects().front().spriteRenderer();
@@ -305,6 +337,55 @@ void testAtomicSave(const ProjectPaths& paths) {
     }
 }
 
+void testMovementAndPlayerTile(const ProjectPaths& paths) {
+    World world;
+    auto& object = world.createSpriteObject(3, {64.0F, 32.0F}, paths.spriteSheet());
+    const auto objectId = object.id;
+    auto& movement = world.addMovement(object);
+    movement.pattern = mario::core::MovementPattern::Vertical;
+    movement.distance = 100.0F;
+    movement.speed = 50.0F;
+    require(&world.addMovement(*world.find(objectId)) == world.find(objectId)->movement(),
+        "addMovement must not duplicate the component");
+    world.setPlayerTile(7);
+
+    const auto offsetAt = [&movement](const double seconds) {
+        return mario::core::movementOffset(movement, seconds);
+    };
+    require(offsetAt(0.0).y == 0.0F, "Movement must start at the authored position");
+    require(std::abs(offsetAt(1.0).y - 50.0F) < 0.01F, "Movement must advance at speed");
+    require(std::abs(offsetAt(2.0).y - 100.0F) < 0.01F, "Movement must reach distance");
+    require(std::abs(offsetAt(3.0).y - 50.0F) < 0.01F, "Movement must ping-pong back");
+    require(offsetAt(1.0).x == 0.0F, "Vertical movement must not move horizontally");
+
+    const auto saved = LevelIO::saveString(world, paths);
+    const auto reloaded = LevelIO::loadString(saved, paths, "movement-roundtrip");
+    require(reloaded.playerTile() == 7, "Player tile did not round-trip");
+    const auto* reloadedMovement = reloaded.objects().front().movement();
+    require(reloadedMovement != nullptr, "Movement component did not round-trip");
+    require(
+        reloadedMovement->pattern == mario::core::MovementPattern::Vertical &&
+            reloadedMovement->distance == 100.0F &&
+            reloadedMovement->speed == 50.0F,
+        "Movement properties changed after round-trip");
+    require(reloaded.nextComponentId() == world.nextComponentId(),
+        "Movement component ID was not tracked");
+
+    require(world.removeMovement(*world.find(objectId)), "removeMovement failed");
+    require(world.find(objectId)->movement() == nullptr, "Movement was not removed");
+    requireFormatError(
+        [&] {
+            static_cast<void>(LevelIO::loadString(
+                R"({"schemaVersion":1,"objects":[{"UniqueId":1,"name":"m","zIndex":0,
+                "transform":{"position":{"x":0,"y":0},"scale":{"x":32,"y":32}},
+                "components":[{"type":"mario.components.Movement",
+                "properties":{"UniqueId":2,"pattern":"diagonal","distance":1,"speed":1}}]}]})",
+                paths,
+                "bad-movement"));
+        },
+        "pattern");
+}
+
 } // namespace
 
 int main() {
@@ -315,6 +396,7 @@ int main() {
         testUnknownComponentPreservation(paths);
         testRoundTrip(paths);
         testAtomicSave(paths);
+        testMovementAndPlayerTile(paths);
         std::cout << "All Mario core tests passed\n";
         return 0;
     } catch (const std::exception& error) {

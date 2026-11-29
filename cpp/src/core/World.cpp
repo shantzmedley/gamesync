@@ -1,6 +1,7 @@
 #include "mario/core/World.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace mario::core {
@@ -18,6 +19,24 @@ const SpriteRenderer* GameObject::spriteRenderer() const {
     for (const auto& component : components) {
         if (const auto* sprite = std::get_if<SpriteRenderer>(&component)) {
             return sprite;
+        }
+    }
+    return nullptr;
+}
+
+Movement* GameObject::movement() {
+    for (auto& component : components) {
+        if (auto* value = std::get_if<Movement>(&component)) {
+            return value;
+        }
+    }
+    return nullptr;
+}
+
+const Movement* GameObject::movement() const {
+    for (const auto& component : components) {
+        if (const auto* value = std::get_if<Movement>(&component)) {
+            return value;
         }
     }
     return nullptr;
@@ -67,6 +86,52 @@ GameObject& World::createSpriteObject(
 
     objects_.emplace_back(std::move(object));
     return objects_.back();
+}
+
+Movement& World::addMovement(GameObject& object) {
+    if (auto* existing = object.movement()) {
+        return *existing;
+    }
+    Movement movement;
+    movement.id = nextComponentId_++;
+    object.components.emplace_back(std::move(movement));
+    return std::get<Movement>(object.components.back());
+}
+
+bool World::removeMovement(GameObject& object) {
+    const auto found = std::find_if(
+        object.components.begin(), object.components.end(),
+        [](const Component& component) {
+            return std::holds_alternative<Movement>(component);
+        });
+    if (found == object.components.end()) {
+        return false;
+    }
+    object.components.erase(found);
+    return true;
+}
+
+std::size_t World::playerTile() const {
+    if (documentMetadata.is_object()) {
+        const auto found = documentMetadata.find("playerTile");
+        if (found != documentMetadata.end() && found->is_number_unsigned()) {
+            const auto value = found->get<std::size_t>();
+            if (value < PaletteTileCount) {
+                return value;
+            }
+        }
+    }
+    return 0;
+}
+
+void World::setPlayerTile(const std::size_t tileIndex) {
+    if (tileIndex >= PaletteTileCount) {
+        throw std::out_of_range("Player tile index must be in [0, 25]");
+    }
+    if (!documentMetadata.is_object()) {
+        documentMetadata = nlohmann::json::object();
+    }
+    documentMetadata["playerTile"] = tileIndex;
 }
 
 void World::replaceObjects(std::vector<GameObject> objects) {
@@ -122,6 +187,20 @@ std::array<Vec2, 4> spriteCoordinatesForTile(
     const float bottom =
         1.0F - static_cast<float>((rowFromTop + 1) * tileHeight) / static_cast<float>(sheetHeight);
     return {{{right, top}, {right, bottom}, {left, bottom}, {left, top}}};
+}
+
+Vec2 movementOffset(const Movement& movement, const double seconds) {
+    if (movement.distance <= 0.0F || movement.speed <= 0.0F || seconds <= 0.0) {
+        return {};
+    }
+    const double distance = movement.distance;
+    const double period = 2.0 * distance;
+    const double travelled = std::fmod(seconds * movement.speed, period);
+    const auto offset = static_cast<float>(
+        travelled <= distance ? travelled : period - travelled);
+    return movement.pattern == MovementPattern::Horizontal
+        ? Vec2{offset, 0.0F}
+        : Vec2{0.0F, offset};
 }
 
 } // namespace mario::core

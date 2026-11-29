@@ -274,5 +274,12 @@ if(MARIO_BUILD_EDITOR)
                 --network-smoke-test
         )
         set_tests_properties(mario_network_smoke PROPERTIES TIMEOUT 20)
+        add_test(
+            NAME mario_two_player_smoke
+            COMMAND mario_editor
+                --project "${CMAKE_CURRENT_SOURCE_DIR}"
+                --two-player-smoke-test
+        )
+        set_tests_properties(mario_two_player_smoke PROPERTIES TIMEOUT 20)
     endif()
 endif()

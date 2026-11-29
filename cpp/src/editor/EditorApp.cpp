@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -111,7 +112,7 @@ struct EditorApp::Impl {
         sdlInitialized = true;
 
         window = SDL_CreateWindow(
-            "Mario C++ Editor",
+            runOptions.windowTitle.c_str(),
             1600,
             900,
             SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
@@ -156,6 +157,57 @@ struct EditorApp::Impl {
         spriteSheet = loadTexture(paths.spriteSheet());
         loadLevel();
         initialized = true;
+
+        portInput = runOptions.port;
+        std::snprintf(hostInput, sizeof(hostInput), "%s", runOptions.joinHost.c_str());
+        if (runOptions.autoPlay == AutoPlayMode::Host) {
+            startHost();
+        } else if (runOptions.autoPlay == AutoPlayMode::Join) {
+            startJoin();
+        }
+    }
+
+    bool canStartPlay() const {
+        return levelLoaded && playIntegration.available() && !playIntegration.running();
+    }
+
+    std::uint16_t clampedPort() const {
+        return static_cast<std::uint16_t>(std::clamp(portInput, 1, 65535));
+    }
+
+    void onPlayStarted() {
+        pendingTile.reset();
+        playElapsedSeconds = 0.0;
+        status = playIntegration.status();
+    }
+
+    void startLocalPlay() {
+        std::string error;
+        if (playIntegration.startLocalHost(error)) {
+            onPlayStarted();
+        } else {
+            status = error.empty() ? "Unable to start play session" : error;
+        }
+    }
+
+    void startHost() {
+        std::string error;
+        if (playIntegration.startLocalHost(error, clampedPort())) {
+            onPlayStarted();
+            status = "Hosting on port " + std::to_string(clampedPort()) +
+                "; waiting for another player to join";
+        } else {
+            status = error.empty() ? "Unable to host" : error;
+        }
+    }
+
+    void startJoin() {
+        std::string error;
+        if (playIntegration.startClient(hostInput, clampedPort(), error)) {
+            onPlayStarted();
+        } else {
+            status = error.empty() ? "Unable to join" : error;
+        }
     }
 
     TexturePtr loadTexture(const std::filesystem::path& file) {
@@ -268,6 +320,9 @@ struct EditorApp::Impl {
 
     void pumpPlaySession(const float deltaSeconds) {
         playIntegration.pump(deltaSeconds);
+        if (playIntegration.running()) {
+            playElapsedSeconds += deltaSeconds;
+        }
         for (const auto& event : playIntegration.drainEvents()) {
             if (!event.message.empty()) {
                 status = event.message;
@@ -301,20 +356,37 @@ struct EditorApp::Impl {
             }
             ImGui::SameLine();
 
-            const bool canPlay =
-                levelLoaded && playIntegration.available() && !playIntegration.running();
+            const bool canPlay = canStartPlay();
             ImGui::BeginDisabled(!canPlay);
             if (ImGui::Button("Play")) {
-                std::string error;
-                if (!playIntegration.startLocalHost(error)) {
-                    status = error.empty() ? "Unable to start play session" : error;
-                } else {
-                    pendingTile.reset();
-                    status = playIntegration.status();
-                }
+                startLocalPlay();
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("Run a private local session on a random port");
+            }
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(70.0F);
+            ImGui::InputInt("Port", &portInput, 0, 0);
+            ImGui::SameLine();
+            if (ImGui::Button("Host")) {
+                startHost();
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("Act as the server on this port; other editors can Join");
+            }
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(120.0F);
+            ImGui::InputText("Address", hostInput, sizeof(hostInput));
+            ImGui::SameLine();
+            if (ImGui::Button("Join")) {
+                startJoin();
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("Connect as a client to Address:Port");
             }
             ImGui::EndDisabled();
-            if (!canPlay && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            if (!canPlay && !playIntegration.available() &&
+                ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                 ImGui::SetTooltip("%s", playIntegration.status().c_str());
             }
 
@@ -337,9 +409,16 @@ struct EditorApp::Impl {
             ImGui::SameLine();
             const auto playState = playIntegration.state();
             const char* mode = playState.role == PlaySessionRole::Host
-                ? "Local Host"
+                ? "Host"
                 : "Client";
-            ImGui::TextDisabled("| %zu objects | %s", world.objects().size(), mode);
+            const auto playerCount = playIntegration.running()
+                ? playIntegration.runtimePlayers().size()
+                : std::size_t{0};
+            ImGui::TextDisabled(
+                "| %zu objects | %s | players:%zu",
+                world.objects().size(),
+                mode,
+                playerCount);
             if (playState.port != 0) {
                 ImGui::SameLine();
                 ImGui::TextDisabled(
@@ -423,19 +502,49 @@ struct EditorApp::Impl {
         } else {
             ImGui::TextDisabled("Selected object has no SpriteRenderer");
         }
+
+        ImGui::Separator();
+        ImGui::TextUnformatted("Movement");
+        ImGui::BeginDisabled(playIntegration.running());
+        if (auto* movement = selected->movement()) {
+            int pattern = movement->pattern == core::MovementPattern::Horizontal ? 0 : 1;
+            const char* patterns[] = {"Horizontal", "Vertical"};
+            if (ImGui::Combo("Pattern", &pattern, patterns, 2)) {
+                movement->pattern = pattern == 0
+                    ? core::MovementPattern::Horizontal
+                    : core::MovementPattern::Vertical;
+                status = "Edited movement pattern";
+            }
+            if (ImGui::DragFloat("Distance", &movement->distance, 1.0F, 0.0F, 1024.0F, "%.0f")) {
+                movement->distance = std::max(0.0F, movement->distance);
+                status = "Edited movement distance";
+            }
+            if (ImGui::DragFloat("Speed", &movement->speed, 1.0F, 0.0F, 1024.0F, "%.0f")) {
+                movement->speed = std::max(0.0F, movement->speed);
+                status = "Edited movement speed";
+            }
+            ImGui::TextDisabled("Moves back and forth while Play runs");
+            if (ImGui::Button("Remove Movement")) {
+                world.removeMovement(*selected);
+                status = "Removed movement";
+            }
+        } else if (ImGui::Button("Add Movement")) {
+            world.addMovement(*selected);
+            status = "Added movement to object " + std::to_string(selected->id);
+        }
+        ImGui::EndDisabled();
         ImGui::End();
     }
 
-    void renderPalette() {
-        ImGui::Begin("tsea");
-        ImGui::TextUnformatted("Spritesheet palette");
-        ImGui::TextDisabled("Choose a tile, then click Game Viewport");
-        ImGui::BeginDisabled(playIntegration.running());
-
+    std::optional<std::size_t> drawTileGrid(
+        const char* gridId,
+        const std::optional<std::size_t> highlighted) {
+        std::optional<std::size_t> clickedTile;
         const float buttonSize = 32.0F;
         const float spacing = ImGui::GetStyle().ItemSpacing.x;
         const float panelRight = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
-        for (std::size_t index = 0; index < 26; ++index) {
+        ImGui::PushID(gridId);
+        for (std::size_t index = 0; index < core::PaletteTileCount; ++index) {
             const int column = static_cast<int>(index % 14);
             const int row = static_cast<int>(index / 14);
             const ImVec2 uv0{
@@ -448,35 +557,55 @@ struct EditorApp::Impl {
             };
 
             ImGui::PushID(static_cast<int>(index));
-            const bool isSelected = pendingTile == index;
+            const bool isSelected = highlighted == index;
             if (isSelected) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.25F, 0.65F, 0.30F, 1.0F));
             }
-            const bool clicked = ImGui::ImageButton(
+            if (ImGui::ImageButton(
                     "tile",
                     textureId(spriteSheet.get()),
                     ImVec2(buttonSize, buttonSize),
                     uv0,
-                    uv1);
+                    uv1)) {
+                clickedTile = index;
+            }
             if (isSelected) {
                 ImGui::PopStyleColor();
             }
             ImGui::PopID();
-            if (clicked) {
-                pendingTile = index;
-                status = "Tile " + std::to_string(index) + " selected; click the viewport to place";
-            }
 
             const float nextRight = ImGui::GetItemRectMax().x + spacing + buttonSize;
-            if (index + 1 < 26 && nextRight < panelRight) {
+            if (index + 1 < core::PaletteTileCount && nextRight < panelRight) {
                 ImGui::SameLine();
             }
+        }
+        ImGui::PopID();
+        return clickedTile;
+    }
+
+    void renderPalette() {
+        ImGui::Begin("tsea");
+        ImGui::TextUnformatted("Spritesheet palette");
+        ImGui::TextDisabled("Choose a tile, then click Game Viewport");
+        ImGui::BeginDisabled(playIntegration.running());
+
+        if (const auto clicked = drawTileGrid("place", pendingTile)) {
+            pendingTile = *clicked;
+            status = "Tile " + std::to_string(*clicked) + " selected; click the viewport to place";
         }
         if (pendingTile.has_value()) {
             if (ImGui::Button("Cancel placement")) {
                 pendingTile.reset();
                 status = "Placement cancelled";
             }
+        }
+
+        ImGui::Separator();
+        ImGui::TextUnformatted("Player sprite");
+        ImGui::TextDisabled("Used for every player during Play/Host/Join");
+        if (const auto clicked = drawTileGrid("player", world.playerTile())) {
+            world.setPlayerTile(*clicked);
+            status = "Player sprite set to tile " + std::to_string(*clicked);
         }
         ImGui::EndDisabled();
         ImGui::End();
@@ -570,35 +699,44 @@ struct EditorApp::Impl {
         if (!playIntegration.running()) {
             return;
         }
+        const auto coordinates = core::spriteCoordinatesForTile(world.playerTile());
         for (const auto& player : playIntegration.runtimePlayers()) {
-            const SDL_FRect destination{
-                (player.x - CameraPosition.x) * scaleX,
-                static_cast<float>(viewportHeight) -
-                    (player.y - CameraPosition.y + player.size) * scaleY,
-                player.size * scaleX,
-                player.size * scaleY
-            };
-            SDL_SetRenderDrawColor(
-                renderer,
-                player.red,
-                player.green,
-                player.blue,
-                235);
-            SDL_RenderFillRect(renderer, &destination);
-            SDL_SetRenderDrawColor(
-                renderer,
-                player.local ? 255 : 30,
-                player.local ? 255 : 30,
-                player.local ? 255 : 30,
-                255);
-            SDL_RenderRect(renderer, &destination);
+            GameObject proxy;
+            proxy.transform.position = {player.x, player.y};
+            proxy.transform.scale = {player.size, player.size};
+            core::SpriteRenderer sprite;
+            sprite.sprite.textureCoordinates = coordinates;
+            // Local player keeps the true sprite colors; remote players get a stable tint.
+            if (!player.local) {
+                sprite.tint = {
+                    static_cast<float>(player.red) / 255.0F,
+                    static_cast<float>(player.green) / 255.0F,
+                    static_cast<float>(player.blue) / 255.0F,
+                    1.0F
+                };
+            }
+            proxy.components.emplace_back(sprite);
+            const auto destination = drawObject(proxy, scaleX, scaleY);
+            if (player.local) {
+                SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+                SDL_RenderRect(renderer, &destination);
+            }
         }
     }
 
-    void drawObject(const GameObject& object, const float scaleX, const float scaleY) {
+    SDL_FRect drawObject(const GameObject& object, const float scaleX, const float scaleY) {
         const auto* sprite = object.spriteRenderer();
         if (sprite == nullptr) {
-            return;
+            return {};
+        }
+
+        Vec2 position = object.transform.position;
+        if (playIntegration.running()) {
+            if (const auto* movement = object.movement()) {
+                const auto offset = core::movementOffset(*movement, playElapsedSeconds);
+                position.x += offset.x;
+                position.y += offset.y;
+            }
         }
 
         float minU = std::numeric_limits<float>::max();
@@ -619,9 +757,9 @@ struct EditorApp::Impl {
             (maxV - minV) * static_cast<float>(spriteSheetHeight)
         };
         const SDL_FRect destination{
-            (object.transform.position.x - CameraPosition.x) * scaleX,
+            (position.x - CameraPosition.x) * scaleX,
             static_cast<float>(viewportHeight) -
-                (object.transform.position.y - CameraPosition.y + object.transform.scale.y) * scaleY,
+                (position.y - CameraPosition.y + object.transform.scale.y) * scaleY,
             object.transform.scale.x * scaleX,
             object.transform.scale.y * scaleY
         };
@@ -637,7 +775,11 @@ struct EditorApp::Impl {
         if (selectedObject.has_value() && object.id == *selectedObject) {
             SDL_SetRenderDrawColor(renderer, 255, 210, 60, 255);
             SDL_RenderRect(renderer, &destination);
+        } else if (!playIntegration.running() && object.movement() != nullptr) {
+            SDL_SetRenderDrawColor(renderer, 90, 170, 255, 255);
+            SDL_RenderRect(renderer, &destination);
         }
+        return destination;
     }
 
     void renderGameViewport() {
@@ -835,6 +977,9 @@ struct EditorApp::Impl {
     std::optional<StableId> selectedObject;
     std::optional<std::size_t> pendingTile;
     std::optional<Vec2> hoverWorld;
+    double playElapsedSeconds = 0.0;
+    int portInput = 7777;
+    char hostInput[128] = "127.0.0.1";
     std::string status = "Initializing";
     bool levelLoaded = false;
     bool initialized = false;

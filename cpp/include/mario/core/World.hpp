@@ -60,7 +60,20 @@ struct UnknownComponent {
     nlohmann::json payload = nlohmann::json::object();
 };
 
-using Component = std::variant<SpriteRenderer, UnknownComponent>;
+enum class MovementPattern {
+    Horizontal,
+    Vertical
+};
+
+struct Movement {
+    StableId id = 0;
+    MovementPattern pattern = MovementPattern::Horizontal;
+    float distance = 96.0F;
+    float speed = 64.0F;
+    nlohmann::json preservedComponent = nlohmann::json::object();
+};
+
+using Component = std::variant<SpriteRenderer, Movement, UnknownComponent>;
 
 struct GameObject {
     StableId id = 0;
@@ -72,6 +85,8 @@ struct GameObject {
 
     [[nodiscard]] SpriteRenderer* spriteRenderer();
     [[nodiscard]] const SpriteRenderer* spriteRenderer() const;
+    [[nodiscard]] Movement* movement();
+    [[nodiscard]] const Movement* movement() const;
 };
 
 class World {
@@ -86,6 +101,12 @@ public:
         Vec2 position,
         const std::filesystem::path& spriteSheetPath);
 
+    Movement& addMovement(GameObject& object);
+    bool removeMovement(GameObject& object);
+
+    [[nodiscard]] std::size_t playerTile() const;
+    void setPlayerTile(std::size_t tileIndex);
+
     void replaceObjects(std::vector<GameObject> objects);
     void recalculateNextIds();
 
@@ -99,6 +120,11 @@ private:
     StableId nextObjectId_ = 1;
     StableId nextComponentId_ = 1;
 };
+
+inline constexpr std::size_t PaletteTileCount = 26;
+
+// Ping-pong offset from an object's authored position after `seconds` of play.
+[[nodiscard]] Vec2 movementOffset(const Movement& movement, double seconds);
 
 [[nodiscard]] std::array<Vec2, 4> spriteCoordinatesForTile(
     std::size_t tileIndex,

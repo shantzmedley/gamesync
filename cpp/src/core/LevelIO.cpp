@@ -32,6 +32,7 @@ namespace {
 using Json = nlohmann::json;
 
 constexpr std::string_view SpriteRendererType = "tsea.components.SpriteRenderer";
+constexpr std::string_view MovementType = "mario.components.Movement";
 std::atomic<std::uint64_t> TemporaryFileCounter{0};
 
 std::string portableFilename(const std::string& path) {
@@ -199,6 +200,59 @@ SpriteRenderer readSpriteRenderer(
     return renderer;
 }
 
+Movement readMovement(
+    const Json& component,
+    const StableId id,
+    const std::string_view source,
+    const std::string& location) {
+    const auto& properties = required(component, "properties", source, location);
+    const auto propertiesLocation = location + ".properties";
+    Movement movement;
+    movement.id = id;
+    const auto pattern = valueAs<std::string>(
+        required(properties, "pattern", source, propertiesLocation),
+        source,
+        propertiesLocation + ".pattern",
+        "a string");
+    if (pattern == "horizontal") {
+        movement.pattern = MovementPattern::Horizontal;
+    } else if (pattern == "vertical") {
+        movement.pattern = MovementPattern::Vertical;
+    } else {
+        fail(source, propertiesLocation + ".pattern", "expected 'horizontal' or 'vertical'");
+    }
+    movement.distance = finiteFloat(
+        required(properties, "distance", source, propertiesLocation),
+        source,
+        propertiesLocation + ".distance");
+    movement.speed = finiteFloat(
+        required(properties, "speed", source, propertiesLocation),
+        source,
+        propertiesLocation + ".speed");
+    if (movement.distance < 0.0F || movement.speed < 0.0F) {
+        fail(source, propertiesLocation, "distance and speed must be non-negative");
+    }
+    movement.preservedComponent = component;
+    return movement;
+}
+
+Json writeMovement(const Movement& movement) {
+    Json component = movement.preservedComponent.is_object()
+        ? movement.preservedComponent
+        : Json::object();
+    component["type"] = MovementType;
+    auto& properties = component["properties"];
+    if (!properties.is_object()) {
+        properties = Json::object();
+    }
+    properties["UniqueId"] = movement.id;
+    properties["pattern"] =
+        movement.pattern == MovementPattern::Horizontal ? "horizontal" : "vertical";
+    properties["distance"] = movement.distance;
+    properties["speed"] = movement.speed;
+    return component;
+}
+
 GameObject readObject(
     const Json& objectJson,
     const ProjectPaths& paths,
@@ -266,6 +320,9 @@ GameObject readObject(
         if (type == SpriteRendererType) {
             object.components.emplace_back(
                 readSpriteRenderer(component, paths, source, componentLocation));
+        } else if (type == MovementType) {
+            object.components.emplace_back(
+                readMovement(component, id, source, componentLocation));
         } else {
             object.components.emplace_back(UnknownComponent{id, type, component});
         }
@@ -328,6 +385,8 @@ Json writeObject(const GameObject& object, const ProjectPaths& paths) {
                 using Value = std::decay_t<decltype(value)>;
                 if constexpr (std::is_same_v<Value, SpriteRenderer>) {
                     output["components"].push_back(writeSpriteRenderer(value, paths));
+                } else if constexpr (std::is_same_v<Value, Movement>) {
+                    output["components"].push_back(writeMovement(value));
                 } else {
                     output["components"].push_back(value.payload);
                 }
