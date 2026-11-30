@@ -1,0 +1,121 @@
+%% Mario Editor — Architecture
+%% Sources: cpp/include/mario/**, cpp/src/**, CMakeLists.txt
+
+flowchart TB
+    subgraph LEGEND[" "]
+        direction LR
+        L1["[executable]"]
+        L2["[static library target]"]
+        L3["[interface / virtual]"]
+        L4["[concrete implementation]"]
+        L5["[external dependency]"]
+    end
+
+    subgraph APP["main.cpp — process entry"]
+        MAIN["main(argc, argv)<br/>Parses command line"]
+        CLI["CommandLine<br/>(CommandMode: Editor,<br/>NetworkSmoke, TwoPlayerSmoke)"]
+        MAIN --> CLI
+    end
+
+    subgraph FRONT["EditorApp — SDL3 + Dear ImGui front end (thin shell)"]
+        direction TB
+        APPCLASS["EditorApp<br/>Owns window, event loop,<br/>ImGui panels. Owns NO logic —<br/>delegates everything"]
+        GPU["GpuRenderer<br/>IRenderer over SDL_GPU<br/>Batches sprites / meshes / lines,<br/>loads SPIR-V + DXIL shaders"]
+        IMGUIW["ImGui windows<br/>(palette, status, dialogs)"]
+        APPCLASS --> GPU
+        APPCLASS --> IMGUIW
+    end
+
+    subgraph SESSION["EditorSession — all editor state &amp; behavior (platform-free)"]
+        direction TB
+        ES["EditorSession<br/>Selection, placement, camera,<br/>play control, render data"]
+        VIEW["ViewportProjection<br/>Y-up world → Y-down screen,<br/>16:9 fit, grid lines"]
+        ES --> VIEW
+    end
+
+    subgraph PLAYINT["EditorPlayIntegration — runtime play layer"]
+        direction TB
+        EPI["EditorPlayIntegration<br/>pump(), input, snapshots<br/>Never touches authoring data:<br/>players live only in snapshots"]
+        PSC["PlaySessionController<br/>Null-safe wrapper over<br/>INetworkPlaySession"]
+        EPI --> PSC
+    end
+
+    subgraph CORE["mario_core — domain model"]
+        direction TB
+        LEVEL["Level<br/>Ordered scenes, one active,<br/>always ≥1 scene"]
+        SCENE["Scene (kind: 2D / 3D)<br/>name + World + OrbitCamera"]
+        WORLD["World<br/>objects, StableId allocation,<br/>playerTile"]
+        GAMEOBJ["GameObject<br/>Transform, zIndex,<br/>vector&lt;Component&gt;"]
+        COMP["Component = variant&lt;<br/>SpriteRenderer | Movement |<br/>MeshRenderer | UnknownComponent&gt;"]
+        LEVEL --> SCENE
+        SCENE --> WORLD
+        WORLD --> GAMEOBJ
+        GAMEOBJ --> COMP
+        MATH["Math3D<br/>Mat4, Ray, ortho/perspective,<br/>lookAt, ray-ground/box intersect"]
+        WORLD -.-> MATH
+        LEVEL -.-> MATH
+    end
+
+    subgraph PERSIST["mario_core — persistence"]
+        direction TB
+        LEVELIO["LevelIO<br/>JSON load/save, schema v1/v2,<br/>legacy single-world files,<br/>portable asset paths"]
+        STORE["ILevelStore (interface)"]
+        FILESTORE["FileLevelStore<br/>atomic write via<br/>LevelFileOperations"]
+        MEMSTORE["MemoryLevelStore<br/>(tests / tools)"]
+        FILEOPS["LevelFileOperations<br/>temp file → durable write →<br/>atomic replace"]
+        STORE -.->|implements| FILESTORE
+        STORE -.->|implements| MEMSTORE
+        FILESTORE --> FILEOPS
+        FILESTORE --> LEVELIO
+        MEMSTORE --> LEVELIO
+        LEVELIO -.->|reads / writes| LEVEL
+    end
+
+    subgraph NET["mario_play — networking"]
+        direction TB
+        INPS["INetworkPlaySession (interface)<br/>start/pump/submitInput/<br/>setLocalScene/snapshots"]
+        SYNCVIBE["SyncVibeNetworkPlaySession<br/>2D-position-per-player replication,<br/>scene awareness via sceneId"]
+        UNAVAIL["UnavailableSession<br/>'SyncVibe runtime not linked'"]
+        INPS -.->|implements| SYNCVIBE
+        INPS -.->|implements| UNAVAIL
+        SCEN["NetworkScenarios<br/>runLoopbackScenario,<br/>runTwoPlayerScenario<br/>(smoke-test modes)"]
+    end
+
+    subgraph RENDER["mario render abstraction"]
+        direction TB
+        IRENDER["IRenderer (interface)<br/>beginScene / drawSprite /<br/>drawMesh / drawLine / endScene"]
+        RECORDER["RecordingRenderer<br/>(test fake)"]
+        RECS["RenderSprite / RenderMesh /<br/>RenderPlayer — flattened,<br/>drawable views of the world"]
+        IRENDER -.->|implements| GPU
+        IRENDER -.->|implements| RECORDER
+        ES --> RECS
+        RECS --> IRENDER
+    end
+
+    subgraph EXTSYS["External dependencies (CMake targets)"]
+        direction TB
+        NLOHMANN["nlohmann_json<br/>(FetchContent)"]
+        SDL3["SDL3 (static)<br/>+ SDL_gpu API"]
+        IMGUI["Dear ImGui<br/>(SDL3 + SDLgpu3 backends,<br/>docking enabled)"]
+        STB["stb (headers)"]
+        SV["SyncVibe::Runtime<br/>(add_subdirectory of sibling<br/>checkout — network play)"]
+        DXC["dxc (Vulkan SDK)<br/>compiles HLSL → SPIR-V,<br/>DXIL on Windows"]
+    end
+
+    %% Wiring
+    MAIN -->|constructs| APPCLASS
+    MAIN -->|Editor mode only| STORE
+    MAIN -->|smoke modes| SCEN
+    APPCLASS -->|owns + delegates| ES
+    ES -->|owns injected| STORE
+    ES -->|owns| EPI
+    ES -->|"render()"| IRENDER
+    PSC -->|binds| INPS
+    EPI -.->|reads snapshots| RECS
+    SYNCVIBE -->|links| SV
+    GPU --> SDL3
+    GPU --> DXC
+    IMGUIW --> IMGUI
+    IMGUIW --> SDL3
+    LEVELIO --> NLOHMANN
+    GAMEOBJ -->|preserved JSON| NLOHMANN

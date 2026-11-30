@@ -1,5 +1,5 @@
 {
-  "activeScene": 4,
+  "activeScene": 1,
   "scenes": [
     {
       "camera": {

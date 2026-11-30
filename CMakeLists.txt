@@ -228,6 +228,11 @@ if(MARIO_BUILD_EDITOR)
     set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
     set(SDL_TESTS OFF CACHE BOOL "" FORCE)
     set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+    if(WIN32)
+        # The editor doesn't use sensors, and SDL's Windows sensor backend
+        # fails to compile with clang against the current Windows SDK.
+        set(SDL_SENSOR OFF CACHE BOOL "" FORCE)
+    endif()
 
     FetchContent_Declare(
         SDL3
@@ -247,6 +252,24 @@ if(MARIO_BUILD_EDITOR)
         GIT_TAG 9600522de53973336fa033a289858a4354cbb04c
     )
     FetchContent_MakeAvailable(SDL3 imgui stb)
+
+    # Editor fonts: Roboto (text) and Font Awesome 6 solid (icons), pinned by
+    # SHA256 and downloaded once at configure time. Pre-seeding
+    # MARIO_FONT_OUTPUT_DIR with these files avoids the network entirely.
+    set(MARIO_FONT_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/assets/fonts")
+    file(MAKE_DIRECTORY "${MARIO_FONT_OUTPUT_DIR}")
+    file(DOWNLOAD
+        "https://github.com/googlefonts/roboto-2/raw/main/src/hinted/Roboto-Regular.ttf"
+        "${MARIO_FONT_OUTPUT_DIR}/Roboto-Regular.ttf"
+        URL_HASH SHA256=56a45233d29f11b4dfb86d248e921939d115778f87325e7ae8cc108383d6664d)
+    file(DOWNLOAD
+        "https://github.com/googlefonts/roboto-2/raw/main/src/hinted/Roboto-Medium.ttf"
+        "${MARIO_FONT_OUTPUT_DIR}/Roboto-Medium.ttf"
+        URL_HASH SHA256=2879a5ecb7fbfa13a7fc3e2cdd7fecbf73aa45e91b541dfdfa2c442eed0aac21)
+    file(DOWNLOAD
+        "https://github.com/FortAwesome/Font-Awesome/raw/6.x/webfonts/fa-solid-900.ttf"
+        "${MARIO_FONT_OUTPUT_DIR}/fa-solid-900.ttf"
+        URL_HASH SHA256=af19d135d3a935b3ebfbd80320716ffe1202052c5f68dc2c5f1abc57005ac605)
 
     add_library(mario_imgui STATIC
         ${imgui_SOURCE_DIR}/imgui.cpp
@@ -268,6 +291,9 @@ if(MARIO_BUILD_EDITOR)
         cpp/src/editor/EditorApp.cpp
         cpp/src/editor/GpuRenderer.cpp
         cpp/src/editor/main.cpp
+        cpp/src/editor/ui/Theme.cpp
+        cpp/src/editor/ui/FontAssets.cpp
+        cpp/src/editor/ui/Widgets.cpp
     )
 
     # Shaders are HLSL compiled with the Vulkan SDK's dxc: SPIR-V for Vulkan
@@ -316,6 +342,7 @@ if(MARIO_BUILD_EDITOR)
     add_custom_target(mario_shaders DEPENDS ${_mario_shader_outputs})
     add_dependencies(mario_editor mario_shaders)
     target_include_directories(mario_editor PRIVATE
+        cpp/include
         cpp/src/editor
         ${stb_SOURCE_DIR}
     )
@@ -329,6 +356,7 @@ if(MARIO_BUILD_EDITOR)
     target_compile_definitions(mario_editor PRIVATE
         MARIO_DEFAULT_PROJECT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
         MARIO_SHADER_DIR="${MARIO_SHADER_OUTPUT_DIR}"
+        MARIO_ASSET_DIR="${MARIO_FONT_OUTPUT_DIR}"
     )
     target_compile_features(mario_editor PRIVATE cxx_std_20)
 

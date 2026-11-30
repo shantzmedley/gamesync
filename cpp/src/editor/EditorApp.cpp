@@ -23,6 +23,10 @@
 #include "mario/core/World.hpp"
 #include "mario/editor/EditorSession.hpp"
 #include "mario/editor/Viewport.hpp"
+#include "mario/editor/ui/FontAssets.hpp"
+#include "mario/editor/ui/Icons.hpp"
+#include "mario/editor/ui/Theme.hpp"
+#include "mario/editor/ui/Widgets.hpp"
 
 namespace mario::editor {
 namespace {
@@ -109,6 +113,8 @@ struct EditorApp::Impl {
             io.IniFilename = nullptr;
         }
         ImGui::StyleColorsDark();
+        ui::applyTheme(ImGui::GetStyle());
+        static_cast<void>(ui::loadFonts(fonts)); // loadFonts warns on fallback
 
         if (!ImGui_ImplSDL3_InitForSDLGPU(window)) {
             throw std::runtime_error("ImGui SDL3 backend initialization failed");
@@ -218,64 +224,44 @@ struct EditorApp::Impl {
         ImGui::PopStyleVar(3);
 
         if (ImGui::BeginMenuBar()) {
-            if (ImGui::Button("Save")) { session->save(); }
+            if (ui::toolbarButton(MARIO_ICON_SAVE, "Save", true, "Save the level (also saved on exit)")) {
+                session->save();
+            }
             ImGui::SameLine();
 
             ImGui::BeginDisabled(!session->canStartPlay());
-            if (ImGui::Button("Play")) { session->startLocalPlay(); }
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                ImGui::SetTooltip("%s", session->playAvailable() ? "Run a private local session on a random port"
-                                                                 : session->playStatus().c_str());
+            if (ui::toolbarButton(MARIO_ICON_PLAY, "Play", true,
+                                  session->playAvailable() ? "Run a private local session on a random port"
+                                                           : session->playStatus().c_str())) {
+                session->startLocalPlay();
             }
+            ImGui::EndDisabled();
+
             ImGui::SameLine();
+            ImGui::BeginDisabled(!session->canStartPlay());
             ImGui::SetNextItemWidth(70.0F);
             ImGui::InputInt("Port", &portInput, 0, 0);
-            ImGui::SameLine();
-            if (ImGui::Button("Host")) { session->startHost(clampedPort()); }
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                ImGui::SetTooltip("Act as the server on this port; other editors can Join");
+            if (ui::toolbarButton(MARIO_ICON_HOST, "Host", true,
+                                  "Act as the server on this port; other editors can Join")) {
+                session->startHost(clampedPort());
             }
-            ImGui::SameLine();
             ImGui::SetNextItemWidth(120.0F);
             ImGui::InputText("Address", hostInput, sizeof(hostInput));
-            ImGui::SameLine();
-            if (ImGui::Button("Join")) { session->startJoin(hostInput, clampedPort()); }
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                ImGui::SetTooltip("Connect as a client to Address:Port");
+            if (ui::toolbarButton(MARIO_ICON_JOIN, "Join", true, "Connect as a client to Address:Port")) {
+                session->startJoin(hostInput, clampedPort());
             }
             ImGui::EndDisabled();
 
             ImGui::SameLine();
-            ImGui::BeginDisabled(!session->playing());
-            if (ImGui::Button("Stop")) { session->stopPlay(); }
-            ImGui::EndDisabled();
-
-            ImGui::SameLine();
-            ImGui::Separator();
-            ImGui::SameLine();
-            ImGui::TextUnformatted(session->status().c_str());
-            const auto playState = session->playState();
-            ImGui::SameLine();
-            ImGui::TextDisabled("| %s (%s) | %zu objects | %s | players:%zu", session->activeScene().name.c_str(),
-                                session->is3D() ? "3D" : "2D", session->world().objects().size(),
-                                playState.role == PlaySessionRole::Host ? "Host" : "Client",
-                                session->renderPlayers().size());
-            if (playState.port != 0) {
-                ImGui::SameLine();
-                ImGui::TextDisabled("| %s:%u", playState.endpoint.c_str(), static_cast<unsigned int>(playState.port));
-            }
-            ImGui::SameLine();
-            ImGui::TextDisabled("| %s | connected:%s assigned:%s | tick:%llu", playState.status.c_str(),
-                                playState.connected ? "yes" : "no", playState.assigned ? "yes" : "no",
-                                static_cast<unsigned long long>(playState.tick));
-            if (!playState.latestError.empty()) {
-                ImGui::SameLine();
-                ImGui::TextColored(ImVec4(1.0F, 0.35F, 0.30F, 1.0F), "| %s", playState.latestError.c_str());
+            if (ui::toolbarButton(MARIO_ICON_STOP, "Stop", session->playing(), "Stop the play session")) {
+                session->stopPlay();
             }
             ImGui::EndMenuBar();
         }
 
-        ImGui::DockSpace(initializeDockLayout(), ImVec2(0.0F, 0.0F), ImGuiDockNodeFlags_PassthruCentralNode);
+        const float dockHeight = ImGui::GetContentRegionAvail().y - ui::StatusBarHeight;
+        ImGui::DockSpace(initializeDockLayout(), ImVec2(0.0F, dockHeight), ImGuiDockNodeFlags_PassthruCentralNode);
+        renderStatusBar();
         ImGui::End();
     }
 
@@ -298,103 +284,134 @@ struct EditorApp::Impl {
         return dockspaceId;
     }
 
+    void renderStatusBar() {
+        // Thin strip inside the dockspace host window, below the DockSpace.
+        const ImVec2 cursor = ImGui::GetCursorPos();
+        ImGui::SetCursorPos(ImVec2{cursor.x + 6.0F, cursor.y + 4.0F});
+        ImGui::PushFont(fonts.small);
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::ThemeColors::Text);
+
+        const auto playState = session->playState();
+        char buffer[192];
+
+        std::snprintf(buffer, sizeof(buffer), "%s (%s)", session->activeScene().name.c_str(),
+                      session->is3D() ? "3D" : "2D");
+        ui::statusPill(MARIO_ICON_SCENE, buffer, ui::ThemeColors::Accent);
+
+        std::snprintf(buffer, sizeof(buffer), "%s | %zu objects", session->status().c_str(),
+                      session->world().objects().size());
+        ui::statusPill(MARIO_ICON_OBJECT, buffer, ui::ThemeColors::Text);
+
+        const std::size_t players = session->renderPlayers().size();
+        std::snprintf(buffer, sizeof(buffer), "%s | players:%zu",
+                      playState.role == PlaySessionRole::Host ? "Host" : "Client", players);
+        ui::statusPill(MARIO_ICON_NETWORK, buffer, ui::ThemeColors::Text);
+
+        if (playState.port != 0) {
+            std::snprintf(buffer, sizeof(buffer), "%s:%u", playState.endpoint.c_str(),
+                          static_cast<unsigned int>(playState.port));
+            ui::statusPill(MARIO_ICON_GLOBE, buffer, ui::ThemeColors::Text);
+        }
+
+        std::snprintf(buffer, sizeof(buffer), "%s | connected:%s assigned:%s | tick:%llu", playState.status.c_str(),
+                      playState.connected ? "yes" : "no", playState.assigned ? "yes" : "no",
+                      static_cast<unsigned long long>(playState.tick));
+        ui::statusPill(MARIO_ICON_GAUGE, buffer, ui::ThemeColors::Text);
+
+        if (!playState.latestError.empty()) { ui::statusPillError(MARIO_ICON_ERROR, playState.latestError.c_str()); }
+
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+    }
+
     void renderInspector() {
         ImGui::Begin("Inspector");
         core::GameObject* selected = session->selectedObject();
         if (selected == nullptr) {
-            ImGui::TextDisabled("No object selected");
+            ui::hint("No object selected");
             ImGui::End();
             return;
         }
 
-        ImGui::Text("Object %llu", static_cast<unsigned long long>(selected->id));
-        ImGui::Text("Name: %s", selected->name.c_str());
+        char header[160];
+        std::snprintf(header, sizeof(header), "Object %llu — %s", static_cast<unsigned long long>(selected->id),
+                      selected->name.c_str());
+        ui::sectionHeader(MARIO_ICON_OBJECT, header);
         ImGui::BeginDisabled(session->editingLocked());
         if (session->is3D()) {
-            ImGui::DragFloat3("Position", &selected->transform.position.x, 1.0F);
-            ImGui::DragFloat3("Rotation", &selected->transform.rotation.x, 1.0F);
-            ImGui::DragFloat3("Scale", &selected->transform.scale.x, 1.0F, 1.0F, 4096.0F);
+            ui::propertyRow("Position",
+                            [&] { ImGui::DragFloat3("##position", &selected->transform.position.x, 1.0F); });
+            ui::propertyRow("Rotation",
+                            [&] { ImGui::DragFloat3("##rotation", &selected->transform.rotation.x, 1.0F); });
+            ui::propertyRow("Scale",
+                            [&] { ImGui::DragFloat3("##scale", &selected->transform.scale.x, 1.0F, 1.0F, 4096.0F); });
         } else {
-            ImGui::Text("Position: %.0f, %.0f", selected->transform.position.x, selected->transform.position.y);
-            ImGui::Text("Z index: %d", selected->zIndex);
+            char position[64];
+            std::snprintf(position, sizeof(position), "%.0f, %.0f", selected->transform.position.x,
+                          selected->transform.position.y);
+            ui::propertyRow("Position", [&] { ImGui::TextUnformatted(position); });
+            char zIndex[32];
+            std::snprintf(zIndex, sizeof(zIndex), "%d", selected->zIndex);
+            ui::propertyRow("Z index", [&] { ImGui::TextUnformatted(zIndex); });
         }
 
         if (auto* sprite = selected->spriteRenderer()) {
-            float tint[4] = {sprite->tint.r, sprite->tint.g, sprite->tint.b, sprite->tint.a};
-            if (ImGui::ColorEdit4("Sprite Tint", tint)) {
-                sprite->tint = {tint[0], tint[1], tint[2], tint[3]};
-                session->setStatus("Edited sprite tint");
-            }
+            ui::propertyRow("Tint", [&] {
+                float tint[4] = {sprite->tint.r, sprite->tint.g, sprite->tint.b, sprite->tint.a};
+                if (ImGui::ColorEdit4("##tint", tint)) {
+                    sprite->tint = {tint[0], tint[1], tint[2], tint[3]};
+                    session->setStatus("Edited sprite tint");
+                }
+            });
         } else if (auto* mesh = selected->meshRenderer()) {
-            float color[4] = {mesh->color.r, mesh->color.g, mesh->color.b, mesh->color.a};
-            if (ImGui::ColorEdit4("Mesh Color", color)) {
-                mesh->color = {color[0], color[1], color[2], color[3]};
-                session->setStatus("Edited mesh color");
-            }
+            ui::propertyRow("Color", [&] {
+                float color[4] = {mesh->color.r, mesh->color.g, mesh->color.b, mesh->color.a};
+                if (ImGui::ColorEdit4("##meshcolor", color)) {
+                    mesh->color = {color[0], color[1], color[2], color[3]};
+                    session->setStatus("Edited mesh color");
+                }
+            });
         }
 
         ImGui::Separator();
-        ImGui::TextUnformatted("Movement");
+        ui::sectionHeader(MARIO_ICON_MOVEMENT, "Movement");
         if (auto* movement = selected->movement()) {
             int pattern = movement->pattern == core::MovementPattern::Horizontal ? 0 : 1;
             const char* patterns[] = {"Horizontal", "Vertical"};
-            if (ImGui::Combo("Pattern", &pattern, patterns, 2)) {
-                movement->pattern = pattern == 0 ? core::MovementPattern::Horizontal : core::MovementPattern::Vertical;
-                session->setStatus("Edited movement pattern");
-            }
-            if (ImGui::DragFloat("Distance", &movement->distance, 1.0F, 0.0F, 1024.0F, "%.0f")) {
-                movement->distance = std::max(0.0F, movement->distance);
-                session->setStatus("Edited movement distance");
-            }
-            if (ImGui::DragFloat("Speed", &movement->speed, 1.0F, 0.0F, 1024.0F, "%.0f")) {
-                movement->speed = std::max(0.0F, movement->speed);
-                session->setStatus("Edited movement speed");
-            }
-            ImGui::TextDisabled("Moves back and forth while Play runs");
+            ui::propertyRow("Pattern", [&] {
+                if (ImGui::Combo("##pattern", &pattern, patterns, 2)) {
+                    movement->pattern =
+                        pattern == 0 ? core::MovementPattern::Horizontal : core::MovementPattern::Vertical;
+                    session->setStatus("Edited movement pattern");
+                }
+            });
+            ui::propertyRow("Distance", [&] {
+                if (ImGui::DragFloat("##distance", &movement->distance, 1.0F, 0.0F, 1024.0F, "%.0f")) {
+                    movement->distance = std::max(0.0F, movement->distance);
+                    session->setStatus("Edited movement distance");
+                }
+            });
+            ui::propertyRow("Speed", [&] {
+                if (ImGui::DragFloat("##speed", &movement->speed, 1.0F, 0.0F, 1024.0F, "%.0f")) {
+                    movement->speed = std::max(0.0F, movement->speed);
+                    session->setStatus("Edited movement speed");
+                }
+            });
+            ui::hint("Moves back and forth while Play runs");
             if (ImGui::Button("Remove Movement")) { session->removeMovementFromSelected(); }
         } else if (ImGui::Button("Add Movement")) {
             session->addMovementToSelected();
         }
         ImGui::Separator();
-        if (ImGui::Button("Delete Object")) { session->deleteSelected(); }
+        if (ui::iconButton(MARIO_ICON_TRASH, "delete", true, "Delete the selected object")) {
+            session->deleteSelected();
+        }
         ImGui::EndDisabled();
         ImGui::End();
     }
 
-    std::optional<std::size_t> drawTileGrid(const char* gridId, const std::optional<std::size_t> highlighted) {
-        std::optional<std::size_t> clickedTile;
-        const float buttonSize = 32.0F;
-        const float spacing = ImGui::GetStyle().ItemSpacing.x;
-        const float panelRight = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
-        const auto sheetWidth = static_cast<float>(renderer->spriteSheetWidth());
-        const auto sheetHeight = static_cast<float>(renderer->spriteSheetHeight());
-        ImGui::PushID(gridId);
-        for (std::size_t index = 0; index < core::PaletteTileCount; ++index) {
-            const int column = static_cast<int>(index % 14);
-            const int row = static_cast<int>(index / 14);
-            const ImVec2 uv0{static_cast<float>(column * 16) / sheetWidth, static_cast<float>(row * 16) / sheetHeight};
-            const ImVec2 uv1{static_cast<float>((column + 1) * 16) / sheetWidth,
-                             static_cast<float>((row + 1) * 16) / sheetHeight};
-
-            ImGui::PushID(static_cast<int>(index));
-            const bool isSelected = highlighted == index;
-            if (isSelected) { ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.25F, 0.65F, 0.30F, 1.0F)); }
-            if (ImGui::ImageButton("tile", textureId(renderer->spriteSheetBinding()), ImVec2(buttonSize, buttonSize),
-                                   uv0, uv1)) {
-                clickedTile = index;
-            }
-            if (isSelected) { ImGui::PopStyleColor(); }
-            ImGui::PopID();
-
-            const float nextRight = ImGui::GetItemRectMax().x + spacing + buttonSize;
-            if (index + 1 < core::PaletteTileCount && nextRight < panelRight) { ImGui::SameLine(); }
-        }
-        ImGui::PopID();
-        return clickedTile;
-    }
-
     void renderScenes() {
-        ImGui::TextUnformatted("Scenes");
+        ui::sectionHeader(MARIO_ICON_SCENE, "Scenes");
         std::optional<core::StableId> switchTo;
         for (const auto& scene : session->level().scenes()) {
             const std::string label = scene.name + (scene.kind == core::SceneKind::ThreeD ? " (3D)" : " (2D)") +
@@ -417,7 +434,7 @@ struct EditorApp::Impl {
         if (add && session->addScene(sceneName, *add) != nullptr) { sceneName[0] = '\0'; }
         ImGui::EndDisabled();
         if (session->playing() && !session->playReplicatesScenes() && session->level().scenes().size() > 1) {
-            ImGui::TextDisabled("Network play shows all players in every scene");
+            ui::hint("Network play shows all players in every scene");
         }
     }
 
@@ -428,8 +445,8 @@ struct EditorApp::Impl {
 
         ImGui::BeginDisabled(session->editingLocked());
         if (session->is3D()) {
-            ImGui::TextUnformatted("Meshes");
-            ImGui::TextDisabled("Choose a shape, then click the ground");
+            ui::sectionHeader(MARIO_ICON_CUBE, "Meshes");
+            ui::hint("Choose a shape, then click the ground");
             const auto pending = session->pendingMesh();
             if (ImGui::Selectable("Cube", pending == core::MeshShape::Cube)) {
                 session->beginMeshPlacement(core::MeshShape::Cube);
@@ -439,20 +456,24 @@ struct EditorApp::Impl {
             }
             if (pending && ImGui::Button("Cancel placement")) { session->cancelPlacement(); }
             ImGui::Separator();
-            ImGui::TextDisabled("Right-drag: orbit camera");
-            ImGui::TextDisabled("Mouse wheel: zoom");
+            ui::hint("Right-drag: orbit camera");
+            ui::hint("Mouse wheel: zoom");
         } else {
-            ImGui::TextUnformatted("Spritesheet palette");
-            ImGui::TextDisabled("Choose a tile, then click Game Viewport");
-            if (const auto clicked = drawTileGrid("place", session->pendingTile())) {
+            ui::sectionHeader(MARIO_ICON_SPRITE, "Spritesheet palette");
+            ui::hint("Choose a tile, then click Game Viewport");
+            if (const auto clicked = ui::tileGrid("place", textureId(renderer->spriteSheetBinding()),
+                                                  renderer->spriteSheetWidth(), renderer->spriteSheetHeight(),
+                                                  core::PaletteTileCount, 14, session->pendingTile(), 32.0F)) {
                 session->beginPlacement(*clicked);
             }
             if (session->pendingTile() && ImGui::Button("Cancel placement")) { session->cancelPlacement(); }
 
             ImGui::Separator();
-            ImGui::TextUnformatted("Player sprite");
-            ImGui::TextDisabled("Used for every player in this scene during play");
-            if (const auto clicked = drawTileGrid("player", session->world().playerTile())) {
+            ui::sectionHeader(MARIO_ICON_PLAYER, "Player sprite");
+            ui::hint("Used for every player in this scene during play");
+            if (const auto clicked = ui::tileGrid("player", textureId(renderer->spriteSheetBinding()),
+                                                  renderer->spriteSheetWidth(), renderer->spriteSheetHeight(),
+                                                  core::PaletteTileCount, 14, session->world().playerTile(), 32.0F)) {
                 session->setPlayerTile(*clicked);
             }
         }
@@ -551,6 +572,7 @@ struct EditorApp::Impl {
     SDL_Window* window = nullptr;
     SDL_GPUDevice* device = nullptr;
     std::unique_ptr<GpuRenderer> renderer;
+    ui::LoadedFonts fonts;
     std::string imguiIniPath;
     std::optional<ViewPointer> hover;
     int portInput = 7777;
