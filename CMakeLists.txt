@@ -43,8 +43,10 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(nlohmann_json)
 
 add_library(mario_core
+    cpp/src/core/Level.cpp
     cpp/src/core/LevelIO.cpp
     cpp/src/core/LevelStore.cpp
+    cpp/src/core/Math3D.cpp
     cpp/src/core/ProjectPaths.cpp
     cpp/src/core/World.cpp
 )
@@ -124,6 +126,7 @@ add_library(
     cpp/src/editor/Viewport.cpp
     cpp/src/editor/CommandLine.cpp
     cpp/src/editor/NetworkScenarios.cpp
+    cpp/src/render/Geometry.cpp
 )
 add_library(Mario::EditorIntegration ALIAS mario_editor_integration)
 target_include_directories(mario_editor_integration PUBLIC cpp/include)
@@ -246,7 +249,7 @@ if(MARIO_BUILD_EDITOR)
         ${imgui_SOURCE_DIR}/imgui_tables.cpp
         ${imgui_SOURCE_DIR}/imgui_widgets.cpp
         ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
-        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer3.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlgpu3.cpp
     )
     target_include_directories(mario_imgui PUBLIC
         ${imgui_SOURCE_DIR}
@@ -257,8 +260,55 @@ if(MARIO_BUILD_EDITOR)
 
     add_executable(mario_editor
         cpp/src/editor/EditorApp.cpp
+        cpp/src/editor/GpuRenderer.cpp
         cpp/src/editor/main.cpp
     )
+
+    # Shaders are HLSL compiled with the Vulkan SDK's dxc: SPIR-V for Vulkan
+    # and, on Windows, DXIL for Direct3D 12.
+    file(GLOB _mario_vulkan_sdk_bins "C:/VulkanSDK/*/Bin")
+    find_program(MARIO_DXC_EXECUTABLE dxc
+        HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" ${_mario_vulkan_sdk_bins}
+        NO_DEFAULT_PATH
+    )
+    find_program(MARIO_DXC_EXECUTABLE dxc)
+    if(NOT MARIO_DXC_EXECUTABLE)
+        message(FATAL_ERROR
+            "Building mario_editor requires dxc from the Vulkan SDK to compile "
+            "shaders. Install the Vulkan SDK and set VULKAN_SDK, or pass "
+            "-DMARIO_DXC_EXECUTABLE=<path to dxc>.")
+    endif()
+    set(MARIO_SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+    file(MAKE_DIRECTORY "${MARIO_SHADER_OUTPUT_DIR}")
+    set(_mario_shader_outputs)
+    foreach(_shader sprite.vert sprite.frag color.vert color.frag)
+        if(_shader MATCHES "\\.vert$")
+            set(_profile vs_6_0)
+        else()
+            set(_profile ps_6_0)
+        endif()
+        set(_source "${CMAKE_CURRENT_SOURCE_DIR}/cpp/shaders/${_shader}.hlsl")
+        add_custom_command(
+            OUTPUT "${MARIO_SHADER_OUTPUT_DIR}/${_shader}.spv"
+            COMMAND ${MARIO_DXC_EXECUTABLE} -spirv -T ${_profile} -E main
+                -Fo "${MARIO_SHADER_OUTPUT_DIR}/${_shader}.spv" "${_source}"
+            DEPENDS "${_source}"
+            VERBATIM
+        )
+        list(APPEND _mario_shader_outputs "${MARIO_SHADER_OUTPUT_DIR}/${_shader}.spv")
+        if(WIN32)
+            add_custom_command(
+                OUTPUT "${MARIO_SHADER_OUTPUT_DIR}/${_shader}.dxil"
+                COMMAND ${MARIO_DXC_EXECUTABLE} -T ${_profile} -E main
+                    -Fo "${MARIO_SHADER_OUTPUT_DIR}/${_shader}.dxil" "${_source}"
+                DEPENDS "${_source}"
+                VERBATIM
+            )
+            list(APPEND _mario_shader_outputs "${MARIO_SHADER_OUTPUT_DIR}/${_shader}.dxil")
+        endif()
+    endforeach()
+    add_custom_target(mario_shaders DEPENDS ${_mario_shader_outputs})
+    add_dependencies(mario_editor mario_shaders)
     target_include_directories(mario_editor PRIVATE
         cpp/src/editor
         ${stb_SOURCE_DIR}
@@ -272,6 +322,7 @@ if(MARIO_BUILD_EDITOR)
     )
     target_compile_definitions(mario_editor PRIVATE
         MARIO_DEFAULT_PROJECT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
+        MARIO_SHADER_DIR="${MARIO_SHADER_OUTPUT_DIR}"
     )
     target_compile_features(mario_editor PRIVATE cxx_std_20)
 

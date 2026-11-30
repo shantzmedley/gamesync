@@ -10,15 +10,15 @@ FileLevelStore::FileLevelStore(
     : paths_(std::move(paths)),
       operations_(std::move(operations)) {}
 
-World FileLevelStore::load() {
-    return LevelIO::loadFile(paths_.levelFile(), paths_);
+Level FileLevelStore::load() {
+    return LevelIO::loadLevelFile(paths_.levelFile(), paths_);
 }
 
-void FileLevelStore::save(const World& world) {
+void FileLevelStore::save(const Level& level) {
     if (operations_) {
-        LevelIO::saveFileWithOperations(paths_.levelFile(), world, paths_, *operations_);
+        LevelIO::saveLevelFileWithOperations(paths_.levelFile(), level, paths_, *operations_);
     } else {
-        LevelIO::saveFile(paths_.levelFile(), world, paths_);
+        LevelIO::saveLevelFile(paths_.levelFile(), level, paths_);
     }
 }
 
@@ -30,12 +30,12 @@ MemoryLevelStore::MemoryLevelStore(ProjectPaths paths, std::string contents)
     : paths_(std::move(paths)),
       contents_(std::move(contents)) {}
 
-World MemoryLevelStore::load() {
-    return LevelIO::loadString(contents_, paths_, "<memory-level-store>");
+Level MemoryLevelStore::load() {
+    return LevelIO::loadLevelString(contents_, paths_, "<memory-level-store>");
 }
 
-void MemoryLevelStore::save(const World& world) {
-    contents_ = LevelIO::saveString(world, paths_);
+void MemoryLevelStore::save(const Level& level) {
+    contents_ = LevelIO::saveLevelString(level, paths_);
     ++saveCount_;
 }
 

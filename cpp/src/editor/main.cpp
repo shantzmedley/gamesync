@@ -25,13 +25,13 @@ int main(int argc, char** argv) {
     try {
         if (command->mode != editor::CommandMode::Editor) {
             core::FileLevelStore store{paths};
-            const core::World world = store.load();
+            const core::Level level = store.load();
             editor::ScenarioOptions options;
             options.idle = [] { std::this_thread::sleep_for(std::chrono::milliseconds(1)); };
             const auto factory = [] { return editor::createDefaultNetworkPlaySession(); };
             const auto result = command->mode == editor::CommandMode::NetworkSmoke
-                ? editor::runLoopbackScenario(world, factory, options)
-                : editor::runTwoPlayerScenario(world, factory, options);
+                ? editor::runLoopbackScenario(level, factory, options)
+                : editor::runTwoPlayerScenario(level, factory, options);
             (result.passed ? std::cout : std::cerr) << result.message << '\n';
             return result.passed ? 0 : 1;
         }

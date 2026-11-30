@@ -22,6 +22,7 @@ public:
         std::uint32_t nextPlayerId = 1;
         std::map<std::uint32_t, PlayEntityState> players;
         std::map<std::uint32_t, PlayInput> inputs;
+        std::map<std::uint32_t, PlayPlane> planes;
         float movementSpeed = 120.0F;
     };
 
@@ -51,6 +52,8 @@ public:
     bool start(const PlaySessionConfig& config, std::string& error) override;
     void pump(float deltaSeconds) override;
     void submitInput(PlayInput input) override;
+    void setLocalScene(PlaySceneBinding scene) override;
+    [[nodiscard]] bool replicatesScenes() const noexcept override;
     void stop() noexcept override;
 
     [[nodiscard]] std::optional<std::uint16_t> boundPort() const override;
@@ -68,6 +71,7 @@ private:
     bool ownsServer_ = false;
     std::optional<std::uint32_t> playerId_;
     PlayInput input_{};
+    PlaySceneBinding scene_{};
     PlaySessionState state_{};
     std::vector<PlaySessionEvent> events_;
     int pumpCount_ = 0;

@@ -15,8 +15,8 @@ class ILevelStore {
 public:
     virtual ~ILevelStore() = default;
 
-    [[nodiscard]] virtual World load() = 0;
-    virtual void save(const World& world) = 0;
+    [[nodiscard]] virtual Level load() = 0;
+    virtual void save(const Level& level) = 0;
     [[nodiscard]] virtual const ProjectPaths& paths() const noexcept = 0;
 };
 
@@ -28,8 +28,8 @@ public:
         ProjectPaths paths,
         std::unique_ptr<LevelFileOperations> operations = nullptr);
 
-    [[nodiscard]] World load() override;
-    void save(const World& world) override;
+    [[nodiscard]] Level load() override;
+    void save(const Level& level) override;
     [[nodiscard]] const ProjectPaths& paths() const noexcept override;
 
 private:
@@ -44,8 +44,8 @@ public:
         ProjectPaths paths,
         std::string contents = R"({"schemaVersion":1,"objects":[]})");
 
-    [[nodiscard]] World load() override;
-    void save(const World& world) override;
+    [[nodiscard]] Level load() override;
+    void save(const Level& level) override;
     [[nodiscard]] const ProjectPaths& paths() const noexcept override;
 
     [[nodiscard]] const std::string& contents() const noexcept;

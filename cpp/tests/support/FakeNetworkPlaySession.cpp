@@ -88,8 +88,12 @@ bool FakeNetworkPlaySession::start(const PlaySessionConfig& config, std::string&
     }
 
     const auto id = server_->nextPlayerId++;
-    server_->players[id] = {id, 0.0F, 0.0F};
+    PlayEntityState player;
+    player.id = id;
+    player.sceneId = scene_.sceneId;
+    server_->players[id] = player;
     server_->inputs[id] = {};
+    server_->planes[id] = scene_.plane;
     playerId_ = id;
     state_.port = server_->port;
     state_.connected = true;
@@ -111,8 +115,13 @@ void FakeNetworkPlaySession::pump(const float deltaSeconds) {
     if (ownsServer_) {
         for (auto& [id, player] : server_->players) {
             const auto input = server_->inputs[id];
-            player.x += input.x * server_->movementSpeed * deltaSeconds;
-            player.y += input.y * server_->movementSpeed * deltaSeconds;
+            const float step = server_->movementSpeed * deltaSeconds;
+            player.x += input.x * step;
+            if (server_->planes[id] == PlayPlane::XZ) {
+                player.z -= input.y * step;
+            } else {
+                player.y += input.y * step;
+            }
         }
         ++server_->tick;
     }
@@ -127,10 +136,23 @@ void FakeNetworkPlaySession::submitInput(const PlayInput input) {
     input_ = length > 1.0F ? PlayInput{input.x / length, input.y / length} : input;
 }
 
+void FakeNetworkPlaySession::setLocalScene(const PlaySceneBinding scene) {
+    scene_ = scene;
+    if (server_ && playerId_) {
+        server_->players[*playerId_].sceneId = scene.sceneId;
+        server_->planes[*playerId_] = scene.plane;
+    }
+}
+
+bool FakeNetworkPlaySession::replicatesScenes() const noexcept {
+    return true;
+}
+
 void FakeNetworkPlaySession::stop() noexcept {
     if (server_ && playerId_) {
         server_->players.erase(*playerId_);
         server_->inputs.erase(*playerId_);
+        server_->planes.erase(*playerId_);
     }
     if (server_ && ownsServer_ && network_) {
         network_->removeServer(server_->port);

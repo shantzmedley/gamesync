@@ -4,7 +4,7 @@
 #include <memory>
 #include <string>
 
-#include "mario/core/World.hpp"
+#include "mario/core/Level.hpp"
 #include "mario/editor/INetworkPlaySession.hpp"
 
 namespace mario::editor {
@@ -24,17 +24,17 @@ struct ScenarioResult {
     std::string message;
 };
 
-// Starts one local host, drives the local player right, releases input, and
-// verifies the authoring world is never modified.
+// Starts one local host in the level's active scene, drives the local player
+// right, and verifies it stops when input is released.
 [[nodiscard]] ScenarioResult runLoopbackScenario(
-    const core::World& world,
+    const core::Level& level,
     const SessionFactory& factory,
     const ScenarioOptions& options = {});
 
 // Starts a host and a separate client, verifies both see two players, and that
 // the client's movement is replicated to the host.
 [[nodiscard]] ScenarioResult runTwoPlayerScenario(
-    const core::World& world,
+    const core::Level& level,
     const SessionFactory& factory,
     const ScenarioOptions& options = {});
 

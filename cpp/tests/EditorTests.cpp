@@ -5,6 +5,9 @@
 #include <string>
 
 #include "mario/core/LevelStore.hpp"
+#include "mario/core/Math3D.hpp"
+#include "mario/render/Geometry.hpp"
+#include "mario/render/RecordingRenderer.hpp"
 #include "mario/editor/CommandLine.hpp"
 #include "mario/editor/EditorSession.hpp"
 #include "mario/editor/NetworkScenarios.hpp"
@@ -71,7 +74,7 @@ void testPlaceSelectAndSave() {
     REQUIRE(fixture.store->saveCount() == 1);
 
     core::MemoryLevelStore reload{core::ProjectPaths{"."}, fixture.store->contents()};
-    const auto world = reload.load();
+    const auto world = reload.load().activeScene().world;
     REQUIRE(world.objects().size() == 1);
     REQUIRE(world.playerTile() == 5);
 }
@@ -100,7 +103,7 @@ void testDeleteSelected() {
 
     REQUIRE(session->save());
     core::MemoryLevelStore reload{core::ProjectPaths{"."}, fixture.store->contents()};
-    REQUIRE(reload.load().objects().size() == 1);
+    REQUIRE(reload.load().activeScene().world.objects().size() == 1);
 }
 
 void testSnapToGrid() {
@@ -220,17 +223,287 @@ void testScenariosWithFakeNetwork() {
     const SessionFactory factory = [network] {
         return std::make_unique<FakeNetworkPlaySession>(network);
     };
-    const core::World world;
-    const auto loopback = runLoopbackScenario(world, factory);
+    const core::Level level;
+    const auto loopback = runLoopbackScenario(level, factory);
     REQUIRE(loopback.passed);
     if (!loopback.passed) {
         std::cerr << loopback.message << '\n';
     }
-    const auto twoPlayer = runTwoPlayerScenario(world, factory);
+    const auto twoPlayer = runTwoPlayerScenario(level, factory);
     REQUIRE(twoPlayer.passed);
     if (!twoPlayer.passed) {
         std::cerr << twoPlayer.message << '\n';
     }
+}
+
+constexpr float Aspect = 16.0F / 9.0F;
+
+bool near(const float a, const float b, const float tolerance = 0.01F) {
+    return std::abs(a - b) <= tolerance;
+}
+
+void testScenesAnd3DEditing() {
+    Fixture fixture;
+    auto session = fixture.makeSession();
+    const auto mainId = session->activeScene().id;
+    REQUIRE(!session->is3D());
+    REQUIRE(!session->removeScene(mainId));
+    session->beginPlacement(0);
+    session->clickAt({0.0F, 0.0F});
+    REQUIRE(session->world().objects().size() == 1);
+
+    const auto* arena = session->addScene("Arena", core::SceneKind::ThreeD);
+    REQUIRE(arena != nullptr);
+    const auto arenaId = session->activeScene().id;
+    REQUIRE(arenaId != mainId);
+    REQUIRE(session->is3D());
+    REQUIRE(session->world().objects().empty());
+    REQUIRE(!session->selectedId());
+
+    // Sprites belong to 2D scenes and meshes to 3D scenes.
+    session->beginPlacement(0);
+    REQUIRE(!session->pendingTile());
+    session->beginMeshPlacement(core::MeshShape::Cube);
+    REQUIRE(session->pendingMesh() == core::MeshShape::Cube);
+    session->click({0.0F, 0.0F}, Aspect);
+    REQUIRE(session->world().objects().size() == 1);
+    REQUIRE(!session->pendingMesh());
+    const auto* cube = session->selectedObject();
+    REQUIRE(cube != nullptr && cube->meshRenderer() != nullptr);
+    REQUIRE(cube->transform.position.y == GridSize * 0.5F);
+    REQUIRE(std::abs(cube->transform.position.x) <= GridSize);
+    REQUIRE(std::abs(cube->transform.position.z) <= GridSize);
+    const auto cubePosition = cube->transform.position;
+
+    REQUIRE(!session->selectWithRay({{1000.0F, 500.0F, 1000.0F}, {0.0F, -1.0F, 0.0F}}));
+    REQUIRE(!session->selectedId());
+    REQUIRE(session->selectWithRay(
+        {cubePosition + core::Vec3{0.0F, 500.0F, 0.0F}, {0.0F, -1.0F, 0.0F}}));
+    REQUIRE(session->addMovementToSelected() != nullptr);
+
+    const auto placement = meshPlacementPosition(core::MeshShape::Cube, {40.0F, 0.0F, -40.0F});
+    REQUIRE(placement.x == 48.0F && placement.y == 16.0F && placement.z == -48.0F);
+
+    session->zoomCamera(0.0001F);
+    REQUIRE(session->activeScene().camera.distance == 100.0F);
+    session->orbitCamera(0.0F, 500.0F);
+    REQUIRE(session->activeScene().camera.pitchDegrees == 85.0F);
+
+    REQUIRE(session->switchScene(mainId));
+    REQUIRE(!session->is3D());
+    REQUIRE(!session->selectedId());
+    REQUIRE(session->world().objects().size() == 1);
+    session->beginMeshPlacement(core::MeshShape::Cube);
+    REQUIRE(!session->pendingMesh());
+    REQUIRE(!session->switchScene(999));
+
+    REQUIRE(session->save());
+    core::MemoryLevelStore reload{core::ProjectPaths{"."}, fixture.store->contents()};
+    const auto level = reload.load();
+    REQUIRE(level.scenes().size() == 2);
+    REQUIRE(level.activeSceneId() == mainId);
+    REQUIRE(level.find(arenaId)->kind == core::SceneKind::ThreeD);
+    REQUIRE(level.find(arenaId)->world.objects().size() == 1);
+    REQUIRE(level.find(arenaId)->world.objects().front().movement() != nullptr);
+    REQUIRE(level.find(arenaId)->camera.distance == 100.0F);
+
+    REQUIRE(session->startLocalPlay());
+    REQUIRE(session->addScene("Blocked", core::SceneKind::TwoD) == nullptr);
+    REQUIRE(!session->removeScene(arenaId));
+    REQUIRE(session->switchScene(arenaId));
+    session->stopPlay();
+
+    REQUIRE(session->removeScene(arenaId));
+    REQUIRE(session->level().scenes().size() == 1);
+    REQUIRE(session->activeScene().id == mainId);
+}
+
+void testSceneRendering() {
+    using Command = render::RecordingRenderer::Command;
+    Fixture fixture;
+    auto session = fixture.makeSession();
+    session->beginPlacement(3);
+    session->clickAt({64.0F, 96.0F});
+
+    render::RecordingRenderer recorder;
+    session->render(recorder, Aspect);
+    REQUIRE(recorder.cameras.size() == 1);
+    REQUIRE(recorder.commands.front() == Command::Begin);
+    REQUIRE(recorder.commands.back() == Command::End);
+    REQUIRE(recorder.sprites.size() == 1);
+    REQUIRE(recorder.meshes.empty());
+    REQUIRE(recorder.sprites.front().position.x == 64.0F);
+    REQUIRE(recorder.sprites.front().position.y == 96.0F);
+    // Grid first, then the sprite, then its selection outline.
+    REQUIRE(recorder.commands[1] == Command::Line);
+    REQUIRE(recorder.commands[recorder.commands.size() - 2] == Command::Line);
+    const auto gridLines = recorder.lines.size() - 4;
+    REQUIRE(gridLines > 20);
+    const auto bottomLeft = core::transformPoint(
+        recorder.cameras.front().viewProjection, {CameraPosition.x, CameraPosition.y, 0.0F});
+    REQUIRE(near(bottomLeft.x, -1.0F) && near(bottomLeft.y, -1.0F));
+    const auto topRight = core::transformPoint(
+        recorder.cameras.front().viewProjection,
+        {CameraPosition.x + WorldWidth, CameraPosition.y + WorldHeight, 0.0F});
+    REQUIRE(near(topRight.x, 1.0F) && near(topRight.y, 1.0F));
+
+    // The pointer maps back to the same world the camera shows.
+    const auto pointed = pointerToWorld2D({-1.0F, 1.0F});
+    REQUIRE(pointed.x == CameraPosition.x && pointed.y == CameraPosition.y + WorldHeight);
+
+    session->beginPlacement(1);
+    recorder.clear();
+    session->render(recorder, Aspect, ViewPointer{0.0F, 0.0F});
+    REQUIRE(recorder.sprites.size() == 2);
+    REQUIRE(recorder.sprites.back().tint.a < 1.0F);
+    session->cancelPlacement();
+
+    REQUIRE(session->addScene("Arena", core::SceneKind::ThreeD) != nullptr);
+    session->beginMeshPlacement(core::MeshShape::Cube);
+    REQUIRE(session->placeMeshAt({0.0F, 0.0F, 0.0F}) != nullptr);
+    recorder.clear();
+    session->render(recorder, Aspect);
+    REQUIRE(recorder.sprites.empty());
+    REQUIRE(recorder.meshes.size() == 1);
+    REQUIRE(recorder.meshes.front().shape == core::MeshShape::Cube);
+    const auto& model = recorder.meshes.front().model.m;
+    REQUIRE(model[12] == 16.0F && model[13] == 16.0F && model[14] == 16.0F);
+    REQUIRE(model[0] == 32.0F);
+    // 12 edges outline the selected cube.
+    const auto groundLines = recorder.lines.size() - 12;
+    REQUIRE(groundLines > 20);
+    const auto center = core::transformPoint(
+        recorder.cameras.front().viewProjection, session->activeScene().camera.target);
+    REQUIRE(near(center.x, 0.0F) && near(center.y, 0.0F));
+
+    session->beginMeshPlacement(core::MeshShape::Plane);
+    recorder.clear();
+    session->render(recorder, Aspect, ViewPointer{0.0F, 0.0F});
+    REQUIRE(recorder.meshes.size() == 2);
+    REQUIRE(recorder.meshes.back().shape == core::MeshShape::Plane);
+    REQUIRE(recorder.meshes.back().color.a < 1.0F);
+    session->cancelPlacement();
+
+    REQUIRE(session->startLocalPlay());
+    session->update(1.0F / 60.0F);
+    recorder.clear();
+    session->render(recorder, Aspect);
+    // The local player is drawn as a cube standing on the ground.
+    REQUIRE(recorder.meshes.size() == 2);
+    REQUIRE(recorder.meshes.back().model.m[13] == 16.0F);
+    session->stopPlay();
+
+    std::vector<render::ColorVertex> colorVertices;
+    render::appendMesh({core::MeshShape::Cube, {}, {}}, colorVertices);
+    REQUIRE(colorVertices.size() == 36);
+    render::appendMesh({core::MeshShape::Plane, {}, {}}, colorVertices);
+    REQUIRE(colorVertices.size() == 42);
+    render::appendLine({{}, {1.0F, 0.0F, 0.0F}, {}}, colorVertices);
+    REQUIRE(colorVertices.size() == 44);
+    REQUIRE(render::faceLight({0.0F, 1.0F, 0.0F}) > render::faceLight({0.0F, -1.0F, 0.0F}));
+
+    std::vector<render::SpriteVertex> spriteVertices;
+    render::SpriteDraw sprite;
+    sprite.position = {10.0F, 20.0F, 0.0F};
+    sprite.textureCoordinates = core::spriteCoordinatesForTile(0);
+    render::appendSprite(sprite, spriteVertices);
+    REQUIRE(spriteVertices.size() == 6);
+    // First corner is the top-right of the quad and of the first tile.
+    REQUIRE(spriteVertices[0].position[0] == 42.0F && spriteVertices[0].position[1] == 52.0F);
+    REQUIRE(near(spriteVertices[0].texCoord[0], 16.0F / 224.0F));
+    REQUIRE(near(spriteVertices[0].texCoord[1], 0.0F));
+}
+
+void testNetworkedScenes() {
+    Fixture fixture;
+    auto host = fixture.makeSession();
+    auto client = fixture.makeSession();
+    const auto mainId = host->activeScene().id;
+    REQUIRE(host->addScene("Arena", core::SceneKind::ThreeD) != nullptr);
+    REQUIRE(client->addScene("Arena", core::SceneKind::ThreeD) != nullptr);
+    const auto arenaId = host->activeScene().id;
+    REQUIRE(client->activeScene().id == arenaId);
+    REQUIRE(host->switchScene(mainId));
+
+    const auto step = [&] {
+        host->update(1.0F / 60.0F);
+        client->update(1.0F / 60.0F);
+    };
+    REQUIRE(host->startHost(7777));
+    REQUIRE(client->startJoin("127.0.0.1", 7777));
+    REQUIRE(host->playReplicatesScenes());
+    step();
+
+    // Host is in the 2D scene and the client in the 3D scene.
+    REQUIRE(host->renderPlayers().size() == 1);
+    REQUIRE(host->renderPlayers().front().local);
+    REQUIRE(client->renderPlayers().size() == 1);
+    REQUIRE(client->renderPlayers().front().local);
+
+    // Scene changes during play are replicated.
+    REQUIRE(host->switchScene(arenaId));
+    step();
+    REQUIRE(host->renderPlayers().size() == 2);
+    REQUIRE(client->renderPlayers().size() == 2);
+
+    ViewportInputState forward;
+    forward.focused = true;
+    forward.moveUp = true;
+    for (int index = 0; index < 30; ++index) {
+        client->submitInput(forward);
+        step();
+    }
+    const auto remoteOnHost = [&] {
+        for (const auto& player : host->renderPlayers()) {
+            if (!player.local) {
+                return player;
+            }
+        }
+        return RenderPlayer{};
+    };
+    // In a 3D scene "up" walks away from the camera along the ground.
+    auto remote = remoteOnHost();
+    REQUIRE(remote.position.z < -1.0F);
+    REQUIRE(near(remote.position.y, 0.0F));
+    REQUIRE(near(remote.position.x, 0.0F));
+
+    render::RecordingRenderer recorder;
+    host->render(recorder, Aspect);
+    REQUIRE(recorder.meshes.size() == 2);
+    REQUIRE(recorder.sprites.empty());
+
+    // Turning the camera turns the walking direction with it. The host applies
+    // a client's input one tick after it is submitted.
+    client->orbitCamera(90.0F, 0.0F);
+    client->submitInput(forward);
+    step();
+    const float zBefore = remoteOnHost().position.z;
+    for (int index = 0; index < 30; ++index) {
+        client->submitInput(forward);
+        step();
+    }
+    remote = remoteOnHost();
+    REQUIRE(remote.position.x < -1.0F);
+    REQUIRE(near(remote.position.z, zBefore, 0.1F));
+
+    // Both move to the 2D scene, where "up" raises the player.
+    client->submitInput({});
+    REQUIRE(host->switchScene(mainId));
+    REQUIRE(client->switchScene(mainId));
+    step();
+    const float yBefore = remoteOnHost().position.y;
+    for (int index = 0; index < 30; ++index) {
+        client->submitInput(forward);
+        step();
+    }
+    REQUIRE(remoteOnHost().position.y > yBefore + 1.0F);
+    recorder.clear();
+    host->render(recorder, Aspect);
+    REQUIRE(recorder.sprites.size() == 2);
+    REQUIRE(recorder.meshes.empty());
+
+    client->stopPlay();
+    host->stopPlay();
 }
 
 } // namespace
@@ -245,6 +518,9 @@ int main() {
     testViewport();
     testCommandLine();
     testScenariosWithFakeNetwork();
+    testScenesAnd3DEditing();
+    testSceneRendering();
+    testNetworkedScenes();
     if (failures != 0) {
         std::cerr << failures << " editor test failure(s)\n";
         return EXIT_FAILURE;

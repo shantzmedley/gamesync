@@ -33,6 +33,7 @@ using Json = nlohmann::json;
 
 constexpr std::string_view SpriteRendererType = "tsea.components.SpriteRenderer";
 constexpr std::string_view MovementType = "mario.components.Movement";
+constexpr std::string_view MeshRendererType = "mario.components.MeshRenderer";
 std::atomic<std::uint64_t> TemporaryFileCounter{0};
 
 std::string portableFilename(const std::string& path) {
@@ -126,6 +127,26 @@ Color readColor(
 
 Json vec2Json(const Vec2 value) {
     return Json{{"x", value.x}, {"y", value.y}};
+}
+
+// `z` is optional so 2D documents written before 3D support still load.
+Vec3 readVec3(
+    const Json& value,
+    const std::string_view source,
+    const std::string& location,
+    const float defaultZ) {
+    Vec3 result;
+    result.x = finiteFloat(required(value, "x", source, location), source, location + ".x");
+    result.y = finiteFloat(required(value, "y", source, location), source, location + ".y");
+    const auto z = value.find("z");
+    result.z = z != value.end() && !z->is_null()
+        ? finiteFloat(*z, source, location + ".z")
+        : defaultZ;
+    return result;
+}
+
+Json vec3Json(const Vec3 value) {
+    return Json{{"x", value.x}, {"y", value.y}, {"z", value.z}};
 }
 
 Json colorJson(const Color value) {
@@ -253,14 +274,59 @@ Json writeMovement(const Movement& movement) {
     return component;
 }
 
+MeshRenderer readMeshRenderer(
+    const Json& component,
+    const StableId id,
+    const std::string_view source,
+    const std::string& location) {
+    const auto& properties = required(component, "properties", source, location);
+    const auto propertiesLocation = location + ".properties";
+    MeshRenderer renderer;
+    renderer.id = id;
+    const auto shape = valueAs<std::string>(
+        required(properties, "shape", source, propertiesLocation),
+        source,
+        propertiesLocation + ".shape",
+        "a string");
+    if (shape == "cube") {
+        renderer.shape = MeshShape::Cube;
+    } else if (shape == "plane") {
+        renderer.shape = MeshShape::Plane;
+    } else {
+        fail(source, propertiesLocation + ".shape", "expected 'cube' or 'plane'");
+    }
+    renderer.color = readColor(
+        required(properties, "color", source, propertiesLocation),
+        source,
+        propertiesLocation + ".color");
+    renderer.preservedComponent = component;
+    return renderer;
+}
+
+Json writeMeshRenderer(const MeshRenderer& renderer) {
+    Json component = renderer.preservedComponent.is_object()
+        ? renderer.preservedComponent
+        : Json::object();
+    component["type"] = MeshRendererType;
+    auto& properties = component["properties"];
+    if (!properties.is_object()) {
+        properties = Json::object();
+    }
+    properties["UniqueId"] = renderer.id;
+    properties["shape"] = renderer.shape == MeshShape::Cube ? "cube" : "plane";
+    properties["color"] = colorJson(renderer.color);
+    return component;
+}
+
 GameObject readObject(
     const Json& objectJson,
     const ProjectPaths& paths,
     const std::string_view source,
+    const std::string& locationPrefix,
     const std::size_t objectIndex,
     std::set<StableId>& objectIds,
     std::set<StableId>& componentIds) {
-    const auto location = "objects[" + std::to_string(objectIndex) + "]";
+    const auto location = locationPrefix + "objects[" + std::to_string(objectIndex) + "]";
     if (!objectJson.is_object()) {
         fail(source, location, "expected an object");
     }
@@ -285,14 +351,21 @@ GameObject readObject(
         "an integer");
 
     const auto& transform = required(objectJson, "transform", source, location);
-    object.transform.position = readVec2(
+    object.transform.position = readVec3(
         required(transform, "position", source, location + ".transform"),
         source,
-        location + ".transform.position");
-    object.transform.scale = readVec2(
+        location + ".transform.position",
+        0.0F);
+    object.transform.scale = readVec3(
         required(transform, "scale", source, location + ".transform"),
         source,
-        location + ".transform.scale");
+        location + ".transform.scale",
+        1.0F);
+    if (const auto rotation = transform.find("rotation");
+        rotation != transform.end() && !rotation->is_null()) {
+        object.transform.rotation = readVec3(
+            *rotation, source, location + ".transform.rotation", 0.0F);
+    }
 
     const auto& components = required(objectJson, "components", source, location);
     if (!components.is_array()) {
@@ -323,6 +396,9 @@ GameObject readObject(
         } else if (type == MovementType) {
             object.components.emplace_back(
                 readMovement(component, id, source, componentLocation));
+        } else if (type == MeshRendererType) {
+            object.components.emplace_back(
+                readMeshRenderer(component, id, source, componentLocation));
         } else {
             object.components.emplace_back(UnknownComponent{id, type, component});
         }
@@ -375,8 +451,9 @@ Json writeObject(const GameObject& object, const ProjectPaths& paths) {
     output["name"] = object.name;
     output["zIndex"] = object.zIndex;
     output["transform"] = Json{
-        {"position", vec2Json(object.transform.position)},
-        {"scale", vec2Json(object.transform.scale)}
+        {"position", vec3Json(object.transform.position)},
+        {"rotation", vec3Json(object.transform.rotation)},
+        {"scale", vec3Json(object.transform.scale)}
     };
     output["components"] = Json::array();
     for (const auto& component : object.components) {
@@ -387,6 +464,8 @@ Json writeObject(const GameObject& object, const ProjectPaths& paths) {
                     output["components"].push_back(writeSpriteRenderer(value, paths));
                 } else if constexpr (std::is_same_v<Value, Movement>) {
                     output["components"].push_back(writeMovement(value));
+                } else if constexpr (std::is_same_v<Value, MeshRenderer>) {
+                    output["components"].push_back(writeMeshRenderer(value));
                 } else {
                     output["components"].push_back(value.payload);
                 }
@@ -590,9 +669,7 @@ public:
     }
 };
 
-} // namespace
-
-World LevelIO::loadFile(const std::filesystem::path& file, const ProjectPaths& paths) {
+std::string readFileText(const std::filesystem::path& file) {
     std::ifstream input(file, std::ios::binary);
     if (!input) {
         throw LevelFormatError("Unable to open level file: " + file.string());
@@ -602,69 +679,165 @@ World LevelIO::loadFile(const std::filesystem::path& file, const ProjectPaths& p
     if (!input.good() && !input.eof()) {
         throw LevelFormatError("Unable to read level file: " + file.string());
     }
-    return loadString(contents.str(), paths, file.string());
+    return contents.str();
 }
 
-World LevelIO::loadString(
-    const std::string_view text,
-    const ProjectPaths& paths,
-    const std::string_view sourceName) {
-    Json document;
+Json parseDocument(const std::string_view text, const std::string_view sourceName) {
     try {
-        document = Json::parse(text);
+        return Json::parse(text);
     } catch (const Json::parse_error& error) {
         fail(sourceName, "JSON", error.what());
     }
+}
 
-    const Json* objects = nullptr;
-    World world;
-    if (document.is_array()) {
-        objects = &document;
-    } else if (document.is_object()) {
-        const auto schema = document.find("schemaVersion");
-        if (schema == document.end() || !schema->is_number_integer()) {
-            fail(sourceName, "schemaVersion", "missing required integer field");
-        }
-        const auto version = schema->get<int>();
-        if (version < 1 || version > CurrentSchemaVersion) {
-            fail(sourceName, "schemaVersion", "unsupported version " + std::to_string(version));
-        }
-        objects = &required(document, "objects", sourceName, "document");
-        world.documentMetadata = document;
-        world.documentMetadata.erase("schemaVersion");
-        world.documentMetadata.erase("objects");
-    } else {
-        fail(sourceName, "document", "expected a legacy root array or versioned object");
+World readWorld(
+    const Json& objects,
+    const ProjectPaths& paths,
+    const std::string_view sourceName,
+    const std::string& locationPrefix) {
+    if (!objects.is_array()) {
+        fail(sourceName, locationPrefix + "objects", "expected an array");
     }
-
-    if (!objects->is_array()) {
-        fail(sourceName, "objects", "expected an array");
-    }
-
     std::set<StableId> objectIds;
     std::set<StableId> componentIds;
     std::vector<GameObject> loaded;
-    loaded.reserve(objects->size());
-    for (std::size_t index = 0; index < objects->size(); ++index) {
-        loaded.emplace_back(
-            readObject((*objects)[index], paths, sourceName, index, objectIds, componentIds));
+    loaded.reserve(objects.size());
+    for (std::size_t index = 0; index < objects.size(); ++index) {
+        loaded.emplace_back(readObject(
+            objects[index], paths, sourceName, locationPrefix, index, objectIds, componentIds));
     }
+    World world;
     world.replaceObjects(std::move(loaded));
     return world;
 }
 
-void LevelIO::saveFile(
-    const std::filesystem::path& file,
-    const World& world,
-    const ProjectPaths& paths) {
-    DefaultLevelFileOperations operations;
-    saveFileWithOperations(file, world, paths, operations);
+int schemaVersion(const Json& document, const std::string_view sourceName) {
+    const auto schema = document.find("schemaVersion");
+    if (schema == document.end() || !schema->is_number_integer()) {
+        fail(sourceName, "schemaVersion", "missing required integer field");
+    }
+    return schema->get<int>();
 }
 
-void LevelIO::saveFileWithOperations(
-    const std::filesystem::path& file,
-    const World& world,
+// Legacy root array or a schemaVersion 1 object.
+World worldFromDocument(
+    const Json& document,
     const ProjectPaths& paths,
+    const std::string_view sourceName) {
+    if (document.is_array()) {
+        return readWorld(document, paths, sourceName, "");
+    }
+    if (!document.is_object()) {
+        fail(sourceName, "document", "expected a legacy root array or versioned object");
+    }
+    const auto version = schemaVersion(document, sourceName);
+    if (version < 1 || version > LevelIO::CurrentSchemaVersion) {
+        fail(sourceName, "schemaVersion", "unsupported version " + std::to_string(version));
+    }
+    auto world = readWorld(
+        required(document, "objects", sourceName, "document"), paths, sourceName, "");
+    world.documentMetadata = document;
+    world.documentMetadata.erase("schemaVersion");
+    world.documentMetadata.erase("objects");
+    return world;
+}
+
+OrbitCamera readCamera(
+    const Json& camera,
+    const std::string_view sourceName,
+    const std::string& location) {
+    OrbitCamera result;
+    result.target = readVec3(
+        required(camera, "target", sourceName, location), sourceName, location + ".target", 0.0F);
+    result.yawDegrees = finiteFloat(
+        required(camera, "yaw", sourceName, location), sourceName, location + ".yaw");
+    result.pitchDegrees = finiteFloat(
+        required(camera, "pitch", sourceName, location), sourceName, location + ".pitch");
+    result.distance = finiteFloat(
+        required(camera, "distance", sourceName, location), sourceName, location + ".distance");
+    if (result.distance <= 0.0F) {
+        fail(sourceName, location + ".distance", "must be positive");
+    }
+    return result;
+}
+
+Level levelFromScenes(
+    const Json& document,
+    const ProjectPaths& paths,
+    const std::string_view sourceName) {
+    const auto& scenesJson = required(document, "scenes", sourceName, "document");
+    if (!scenesJson.is_array() || scenesJson.empty()) {
+        fail(sourceName, "scenes", "expected a non-empty array");
+    }
+
+    std::set<StableId> sceneIds;
+    std::vector<Scene> scenes;
+    scenes.reserve(scenesJson.size());
+    for (std::size_t index = 0; index < scenesJson.size(); ++index) {
+        const auto location = "scenes[" + std::to_string(index) + "]";
+        const auto& sceneJson = scenesJson[index];
+        if (!sceneJson.is_object()) {
+            fail(sourceName, location, "expected an object");
+        }
+        Scene scene;
+        scene.id = stableId(
+            required(sceneJson, "id", sourceName, location), sourceName, location + ".id");
+        if (scene.id == 0) {
+            fail(sourceName, location + ".id", "scene ID must be positive");
+        }
+        if (!sceneIds.insert(scene.id).second) {
+            fail(sourceName, location + ".id", "duplicate scene ID " + std::to_string(scene.id));
+        }
+        scene.name = valueAs<std::string>(
+            required(sceneJson, "name", sourceName, location),
+            sourceName,
+            location + ".name",
+            "a string");
+        const auto kind = valueAs<std::string>(
+            required(sceneJson, "kind", sourceName, location),
+            sourceName,
+            location + ".kind",
+            "a string");
+        if (kind == "2d") {
+            scene.kind = SceneKind::TwoD;
+        } else if (kind == "3d") {
+            scene.kind = SceneKind::ThreeD;
+        } else {
+            fail(sourceName, location + ".kind", "expected '2d' or '3d'");
+        }
+        if (const auto camera = sceneJson.find("camera");
+            camera != sceneJson.end() && !camera->is_null()) {
+            scene.camera = readCamera(*camera, sourceName, location + ".camera");
+        }
+        scene.world = readWorld(
+            required(sceneJson, "objects", sourceName, location),
+            paths,
+            sourceName,
+            location + ".");
+        scene.world.documentMetadata = sceneJson;
+        for (const char* key : {"id", "name", "kind", "camera", "objects"}) {
+            scene.world.documentMetadata.erase(key);
+        }
+        scenes.push_back(std::move(scene));
+    }
+
+    const auto active = stableId(
+        required(document, "activeScene", sourceName, "document"), sourceName, "activeScene");
+    if (!sceneIds.contains(active)) {
+        fail(sourceName, "activeScene", "no scene has ID " + std::to_string(active));
+    }
+
+    Level level{std::move(scenes), active};
+    level.documentMetadata = document;
+    for (const char* key : {"schemaVersion", "scenes", "activeScene"}) {
+        level.documentMetadata.erase(key);
+    }
+    return level;
+}
+
+void writeFileAtomically(
+    const std::filesystem::path& file,
+    const std::string& contents,
     LevelFileOperations& operations) {
     const auto parent = file.parent_path();
     if (!parent.empty()) {
@@ -683,7 +856,7 @@ void LevelIO::saveFileWithOperations(
             "Atomic level save requires a distinct sibling temporary file");
     }
     try {
-        operations.writeDurably(temporaryFile, saveString(world, paths));
+        operations.writeDurably(temporaryFile, contents);
         operations.replace(temporaryFile, file);
     } catch (...) {
         operations.removeTemporary(temporaryFile);
@@ -691,14 +864,111 @@ void LevelIO::saveFileWithOperations(
     }
 }
 
+Json objectsJson(const World& world, const ProjectPaths& paths) {
+    auto objects = Json::array();
+    for (const auto& object : world.objects()) {
+        objects.push_back(writeObject(object, paths));
+    }
+    return objects;
+}
+
+} // namespace
+
+World LevelIO::loadFile(const std::filesystem::path& file, const ProjectPaths& paths) {
+    return loadString(readFileText(file), paths, file.string());
+}
+
+World LevelIO::loadString(
+    const std::string_view text,
+    const ProjectPaths& paths,
+    const std::string_view sourceName) {
+    return worldFromDocument(parseDocument(text, sourceName), paths, sourceName);
+}
+
+void LevelIO::saveFile(
+    const std::filesystem::path& file,
+    const World& world,
+    const ProjectPaths& paths) {
+    DefaultLevelFileOperations operations;
+    saveFileWithOperations(file, world, paths, operations);
+}
+
+void LevelIO::saveFileWithOperations(
+    const std::filesystem::path& file,
+    const World& world,
+    const ProjectPaths& paths,
+    LevelFileOperations& operations) {
+    writeFileAtomically(file, saveString(world, paths), operations);
+}
+
 std::string LevelIO::saveString(const World& world, const ProjectPaths& paths) {
     Json document = world.documentMetadata.is_object()
         ? world.documentMetadata
         : Json::object();
     document["schemaVersion"] = CurrentSchemaVersion;
-    document["objects"] = Json::array();
-    for (const auto& object : world.objects()) {
-        document["objects"].push_back(writeObject(object, paths));
+    document["objects"] = objectsJson(world, paths);
+    return document.dump(2) + "\n";
+}
+
+Level LevelIO::loadLevelFile(const std::filesystem::path& file, const ProjectPaths& paths) {
+    return loadLevelString(readFileText(file), paths, file.string());
+}
+
+Level LevelIO::loadLevelString(
+    const std::string_view text,
+    const ProjectPaths& paths,
+    const std::string_view sourceName) {
+    const auto document = parseDocument(text, sourceName);
+    if (document.is_object()) {
+        const auto version = schemaVersion(document, sourceName);
+        if (version > CurrentLevelSchemaVersion) {
+            fail(sourceName, "schemaVersion", "unsupported version " + std::to_string(version));
+        }
+        if (version == CurrentLevelSchemaVersion) {
+            return levelFromScenes(document, paths, sourceName);
+        }
+    }
+    return Level::fromWorld(worldFromDocument(document, paths, sourceName));
+}
+
+void LevelIO::saveLevelFile(
+    const std::filesystem::path& file,
+    const Level& level,
+    const ProjectPaths& paths) {
+    DefaultLevelFileOperations operations;
+    saveLevelFileWithOperations(file, level, paths, operations);
+}
+
+void LevelIO::saveLevelFileWithOperations(
+    const std::filesystem::path& file,
+    const Level& level,
+    const ProjectPaths& paths,
+    LevelFileOperations& operations) {
+    writeFileAtomically(file, saveLevelString(level, paths), operations);
+}
+
+std::string LevelIO::saveLevelString(const Level& level, const ProjectPaths& paths) {
+    Json document = level.documentMetadata.is_object()
+        ? level.documentMetadata
+        : Json::object();
+    document["schemaVersion"] = CurrentLevelSchemaVersion;
+    document["activeScene"] = level.activeSceneId();
+    document["scenes"] = Json::array();
+    for (const auto& scene : level.scenes()) {
+        Json sceneJson = scene.world.documentMetadata.is_object()
+            ? scene.world.documentMetadata
+            : Json::object();
+        sceneJson["id"] = scene.id;
+        sceneJson["name"] = scene.name;
+        sceneJson["kind"] = scene.kind == SceneKind::TwoD ? "2d" : "3d";
+        sceneJson["camera"] = Json{
+            {"target", vec3Json(scene.camera.target)},
+            {"yaw", scene.camera.yawDegrees},
+            {"pitch", scene.camera.pitchDegrees},
+            {"distance", scene.camera.distance}
+        };
+        sceneJson["objects"] = objectsJson(scene.world, paths);
+        document["scenes"].push_back(std::move(sceneJson));
     }
     return document.dump(2) + "\n";
 }

@@ -41,6 +41,10 @@ public:
 
     void pump(float) override {}
     void submitInput(PlayInput) override {}
+    void setLocalScene(PlaySceneBinding) override {}
+    bool replicatesScenes() const noexcept override {
+        return false;
+    }
     void stop() noexcept override {}
 
     std::optional<std::uint16_t> boundPort() const override {
@@ -69,16 +73,22 @@ using syncvibe::runtime::ServerSession;
 using syncvibe::runtime::Snapshot;
 using syncvibe::runtime::Status;
 
-PlaySnapshot convertSnapshot(const Snapshot& snapshot) {
+// SyncVibe replicates a 2D position per player and no scene. Positions are
+// placed on the local scene's movement plane and left without a scene ID.
+PlaySnapshot convertSnapshot(const Snapshot& snapshot, const PlayPlane plane) {
     PlaySnapshot converted;
     converted.tick = snapshot.tick;
     converted.entities.reserve(snapshot.players.size());
     for (const auto& player : snapshot.players) {
-        converted.entities.push_back({
-            static_cast<std::uint32_t>(player.id),
-            player.position.x,
-            player.position.y
-        });
+        PlayEntityState entity;
+        entity.id = static_cast<std::uint32_t>(player.id);
+        entity.x = player.position.x;
+        if (plane == PlayPlane::XZ) {
+            entity.z = -player.position.y;
+        } else {
+            entity.y = player.position.y;
+        }
+        converted.entities.push_back(entity);
     }
     return converted;
 }
@@ -217,6 +227,14 @@ public:
         }
     }
 
+    void setLocalScene(const PlaySceneBinding scene) override {
+        scene_ = scene;
+    }
+
+    bool replicatesScenes() const noexcept override {
+        return false;
+    }
+
     void stop() noexcept override {
         try {
             stopSessions();
@@ -255,10 +273,10 @@ public:
 
     std::optional<PlaySnapshot> latestSnapshot() const override {
         if (server_ && server_->IsRunning()) {
-            return convertSnapshot(server_->CurrentSnapshot());
+            return convertSnapshot(server_->CurrentSnapshot(), scene_.plane);
         }
         if (client_ && client_->LatestSnapshot().has_value()) {
-            return convertSnapshot(*client_->LatestSnapshot());
+            return convertSnapshot(*client_->LatestSnapshot(), scene_.plane);
         }
         return std::nullopt;
     }
@@ -376,6 +394,7 @@ private:
 
     PlaySessionState state_;
     PlayInput desiredInput_;
+    PlaySceneBinding scene_;
     std::string runtimeEventError_;
     bool running_ = false;
     std::unique_ptr<ServerSession> server_;

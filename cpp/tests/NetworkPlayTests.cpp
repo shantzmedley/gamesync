@@ -62,12 +62,11 @@ float localPlayerX(const EditorPlayIntegration& integration) {
 }
 
 void testLoopbackAndIsolation(const ProjectPaths& paths) {
-    auto world = LevelIO::loadFile(paths.levelFile(), paths);
+    auto world = LevelIO::loadLevelFile(paths.levelFile(), paths).activeScene().world;
     const auto authoringBefore = LevelIO::saveString(world, paths);
     const auto objectCount = world.objects().size();
 
     EditorPlayIntegration integration{
-        world,
         mario::editor::createDefaultNetworkPlaySession()};
     require(integration.available(), "SyncVibe adapter is unavailable");
     std::string error;
@@ -95,7 +94,7 @@ void testLoopbackAndIsolation(const ProjectPaths& paths) {
             [](const auto& proxy) { return proxy.local; }),
         "Presentation path did not identify the local player");
     require(
-        integration.authoringWorld().objects().size() == objectCount,
+        world.objects().size() == objectCount,
         "Presentation proxies entered the authoring world");
 
     const float initialX = localPlayerX(integration);
@@ -185,17 +184,13 @@ void testInputPolicy() {
 }
 
 void testFailuresSurfaceErrors() {
-    mario::core::World unavailableWorld;
     EditorPlayIntegration unavailable{
-        unavailableWorld,
         mario::editor::createUnavailableNetworkPlaySession()};
     std::string error;
     require(!unavailable.startLocalHost(error), "Unavailable adapter unexpectedly started");
     require(!error.empty(), "Unavailable adapter did not surface an error");
 
-    mario::core::World invalidWorld;
     EditorPlayIntegration invalid{
-        invalidWorld,
         mario::editor::createDefaultNetworkPlaySession()};
     error.clear();
     require(

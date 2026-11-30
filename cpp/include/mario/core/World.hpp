@@ -19,6 +19,30 @@ struct Vec2 {
     float y = 0.0F;
 };
 
+struct Vec3 {
+    float x = 0.0F;
+    float y = 0.0F;
+    float z = 0.0F;
+
+    constexpr Vec3() = default;
+    constexpr Vec3(const float xValue, const float yValue, const float zValue)
+        : x(xValue), y(yValue), z(zValue) {}
+    constexpr Vec3(const Vec2 value, const float zValue = 0.0F)
+        : x(value.x), y(value.y), z(zValue) {}
+
+    [[nodiscard]] constexpr Vec2 xy() const { return {x, y}; }
+};
+
+[[nodiscard]] constexpr Vec3 operator+(const Vec3 a, const Vec3 b) {
+    return {a.x + b.x, a.y + b.y, a.z + b.z};
+}
+[[nodiscard]] constexpr Vec3 operator-(const Vec3 a, const Vec3 b) {
+    return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+[[nodiscard]] constexpr Vec3 operator*(const Vec3 a, const float scale) {
+    return {a.x * scale, a.y * scale, a.z * scale};
+}
+
 struct Color {
     float r = 1.0F;
     float g = 1.0F;
@@ -26,9 +50,13 @@ struct Color {
     float a = 1.0F;
 };
 
+// 2D scenes use x/y only: position is the sprite's bottom-left corner.
+// 3D scenes use all three axes: position is the mesh center, rotation is
+// Euler angles in degrees.
 struct Transform {
-    Vec2 position{};
-    Vec2 scale{32.0F, 32.0F};
+    Vec3 position{};
+    Vec3 rotation{};
+    Vec3 scale{32.0F, 32.0F, 32.0F};
 };
 
 struct TextureReference {
@@ -73,7 +101,19 @@ struct Movement {
     nlohmann::json preservedComponent = nlohmann::json::object();
 };
 
-using Component = std::variant<SpriteRenderer, Movement, UnknownComponent>;
+enum class MeshShape {
+    Cube,
+    Plane
+};
+
+struct MeshRenderer {
+    StableId id = 0;
+    MeshShape shape = MeshShape::Cube;
+    Color color{};
+    nlohmann::json preservedComponent = nlohmann::json::object();
+};
+
+using Component = std::variant<SpriteRenderer, Movement, MeshRenderer, UnknownComponent>;
 
 struct GameObject {
     StableId id = 0;
@@ -87,6 +127,8 @@ struct GameObject {
     [[nodiscard]] const SpriteRenderer* spriteRenderer() const;
     [[nodiscard]] Movement* movement();
     [[nodiscard]] const Movement* movement() const;
+    [[nodiscard]] MeshRenderer* meshRenderer();
+    [[nodiscard]] const MeshRenderer* meshRenderer() const;
 };
 
 class World {
@@ -100,6 +142,7 @@ public:
         std::size_t tileIndex,
         Vec2 position,
         const std::filesystem::path& spriteSheetPath);
+    GameObject& createMeshObject(MeshShape shape, Vec3 position);
 
     Movement& addMovement(GameObject& object);
     bool removeMovement(GameObject& object);
@@ -123,6 +166,9 @@ private:
 };
 
 inline constexpr std::size_t PaletteTileCount = 26;
+
+[[nodiscard]] Vec3 defaultMeshScale(MeshShape shape);
+[[nodiscard]] Color defaultMeshColor(MeshShape shape);
 
 // Ping-pong offset from an object's authored position after `seconds` of play.
 [[nodiscard]] Vec2 movementOffset(const Movement& movement, double seconds);

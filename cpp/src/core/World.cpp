@@ -42,6 +42,24 @@ const Movement* GameObject::movement() const {
     return nullptr;
 }
 
+MeshRenderer* GameObject::meshRenderer() {
+    for (auto& component : components) {
+        if (auto* value = std::get_if<MeshRenderer>(&component)) {
+            return value;
+        }
+    }
+    return nullptr;
+}
+
+const MeshRenderer* GameObject::meshRenderer() const {
+    for (const auto& component : components) {
+        if (const auto* value = std::get_if<MeshRenderer>(&component)) {
+            return value;
+        }
+    }
+    return nullptr;
+}
+
 const std::vector<GameObject>& World::objects() const noexcept {
     return objects_;
 }
@@ -76,7 +94,7 @@ GameObject& World::createSpriteObject(
     object.id = nextObjectId_++;
     object.name = "Sprite_Object_Gen";
     object.transform.position = position;
-    object.transform.scale = {32.0F, 32.0F};
+    object.transform.scale = {32.0F, 32.0F, 32.0F};
 
     SpriteRenderer renderer;
     renderer.id = nextComponentId_++;
@@ -86,6 +104,35 @@ GameObject& World::createSpriteObject(
 
     objects_.emplace_back(std::move(object));
     return objects_.back();
+}
+
+GameObject& World::createMeshObject(const MeshShape shape, const Vec3 position) {
+    GameObject object;
+    object.id = nextObjectId_++;
+    object.name = shape == MeshShape::Cube ? "Cube" : "Plane";
+    object.transform.position = position;
+    object.transform.scale = defaultMeshScale(shape);
+
+    MeshRenderer renderer;
+    renderer.id = nextComponentId_++;
+    renderer.shape = shape;
+    renderer.color = defaultMeshColor(shape);
+    object.components.emplace_back(std::move(renderer));
+
+    objects_.emplace_back(std::move(object));
+    return objects_.back();
+}
+
+Vec3 defaultMeshScale(const MeshShape shape) {
+    return shape == MeshShape::Cube
+        ? Vec3{32.0F, 32.0F, 32.0F}
+        : Vec3{320.0F, 1.0F, 320.0F};
+}
+
+Color defaultMeshColor(const MeshShape shape) {
+    return shape == MeshShape::Cube
+        ? Color{0.85F, 0.45F, 0.25F, 1.0F}
+        : Color{0.35F, 0.55F, 0.35F, 1.0F};
 }
 
 Movement& World::addMovement(GameObject& object) {

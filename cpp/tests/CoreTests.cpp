@@ -12,6 +12,9 @@
 #include <string>
 #include <utility>
 
+#include "mario/core/Level.hpp"
+#include "mario/core/Math3D.hpp"
+
 namespace {
 
 using mario::core::LevelFormatError;
@@ -50,9 +53,14 @@ void requireFormatError(Function&& function, const std::string& expectedText) {
     throw std::runtime_error("Expected LevelFormatError containing: " + expectedText);
 }
 
+// The checked-in level may be in any supported format, including multi-scene.
+World checkedInWorld(const ProjectPaths& paths) {
+    return LevelIO::loadLevelFile(paths.levelFile(), paths).activeScene().world;
+}
+
 void testCheckedInLevel(const ProjectPaths& paths) {
     // The checked-in level may be empty; it only has to load.
-    static_cast<void>(LevelIO::loadFile(paths.levelFile(), paths));
+    static_cast<void>(checkedInWorld(paths));
 
     const std::string legacyLevel = R"([
       {
@@ -170,7 +178,10 @@ void testUnknownComponentPreservation(const ProjectPaths& paths) {
 }
 
 void testRoundTrip(const ProjectPaths& paths) {
-    const auto original = LevelIO::loadFile(paths.levelFile(), paths);
+    auto original = checkedInWorld(paths);
+    if (original.objects().empty()) {
+        original.createSpriteObject(0, {}, paths.spriteSheet());
+    }
     const auto outputPath = uniqueTestPath("mario_core_roundtrip_level.json");
     struct Cleanup {
         std::filesystem::path path;
@@ -288,7 +299,7 @@ void testAtomicSave(const ProjectPaths& paths) {
     std::filesystem::remove_all(testDirectory, cleanupError);
     std::filesystem::create_directories(testDirectory);
 
-    const auto world = LevelIO::loadFile(paths.levelFile(), paths);
+    const auto world = checkedInWorld(paths);
     const auto destination = testDirectory / "level.txt";
     const std::string priorValid = R"({"schemaVersion":1,"objects":[]})";
     {
@@ -386,6 +397,158 @@ void testMovementAndPlayerTile(const ProjectPaths& paths) {
         "pattern");
 }
 
+bool near(const float a, const float b, const float tolerance = 0.01F) {
+    return std::abs(a - b) <= tolerance;
+}
+
+void testScenesAndMeshes(const ProjectPaths& paths) {
+    using mario::core::Level;
+    using mario::core::MeshShape;
+    using mario::core::SceneKind;
+
+    Level level;
+    require(level.scenes().size() == 1, "A new level must have one scene");
+    require(level.activeScene().kind == SceneKind::TwoD, "The default scene must be 2D");
+    const auto mainId = level.activeSceneId();
+    require(!level.removeScene(mainId), "The last scene must not be removable");
+
+    level.activeScene().world.createSpriteObject(2, {32.0F, 64.0F}, paths.spriteSheet());
+    level.activeScene().world.setPlayerTile(4);
+    const auto arenaId = level.addScene("Arena", SceneKind::ThreeD).id;
+    require(arenaId != mainId && arenaId != 0, "Scene IDs must be unique and positive");
+    auto* arena = level.find(arenaId);
+    arena->world.createMeshObject(MeshShape::Cube, {16.0F, 16.0F, 48.0F});
+    arena->world.createMeshObject(MeshShape::Plane, {});
+    arena->camera.distance = 900.0F;
+    require(level.setActiveScene(arenaId), "Switching to an existing scene failed");
+    require(!level.setActiveScene(999), "Switching to a missing scene succeeded");
+
+    const auto text = LevelIO::saveLevelString(level, paths);
+    require(text.find("\"schemaVersion\": 2") != std::string::npos,
+        "Multi-scene levels must be written as schema version 2");
+    const auto reloaded = LevelIO::loadLevelString(text, paths, "scene-roundtrip");
+    require(reloaded.scenes().size() == 2, "Scene count changed after round-trip");
+    require(reloaded.activeSceneId() == arenaId, "Active scene changed after round-trip");
+    const auto& reloadedArena = reloaded.activeScene();
+    require(reloadedArena.kind == SceneKind::ThreeD && reloadedArena.name == "Arena",
+        "Scene kind or name changed after round-trip");
+    require(reloadedArena.camera.distance == 900.0F, "Scene camera did not round-trip");
+    require(reloadedArena.world.objects().size() == 2, "3D objects did not round-trip");
+    const auto& cube = reloadedArena.world.objects().front();
+    require(cube.meshRenderer() != nullptr &&
+            cube.meshRenderer()->shape == MeshShape::Cube,
+        "Mesh component did not round-trip");
+    require(cube.transform.position.z == 48.0F, "3D position did not round-trip");
+    require(reloadedArena.world.objects().back().meshRenderer()->shape == MeshShape::Plane,
+        "Plane shape did not round-trip");
+    const auto* reloadedMain = reloaded.find(mainId);
+    require(reloadedMain != nullptr && reloadedMain->world.playerTile() == 4,
+        "Per-scene player tile did not round-trip");
+    require(reloadedMain->world.objects().front().transform.position.y == 64.0F,
+        "2D position did not round-trip");
+    require(LevelIO::saveLevelString(reloaded, paths) == text,
+        "Saving a reloaded level changed its contents");
+
+    // Objects in different scenes are independent, so IDs may repeat.
+    require(reloadedMain->world.objects().front().id == cube.id,
+        "Each scene must number its own objects");
+
+    const auto migrated = LevelIO::loadLevelString(
+        R"({"schemaVersion":1,"playerTile":3,"objects":[]})", paths, "v1");
+    require(migrated.scenes().size() == 1 &&
+            migrated.activeScene().kind == SceneKind::TwoD &&
+            migrated.activeScene().world.playerTile() == 3,
+        "A version 1 file must load as one 2D scene");
+    require(LevelIO::loadLevelString("[]", paths, "legacy").scenes().size() == 1,
+        "A legacy array file must load as one scene");
+
+    auto removable = reloaded;
+    require(removable.removeScene(arenaId), "Removing the active scene failed");
+    require(removable.activeSceneId() == mainId, "Removal did not activate another scene");
+
+    requireFormatError(
+        [&] { static_cast<void>(LevelIO::loadString(text, paths, "world-v2")); },
+        "unsupported version");
+    requireFormatError(
+        [&] {
+            static_cast<void>(LevelIO::loadLevelString(
+                R"({"schemaVersion":3,"scenes":[]})", paths, "future"));
+        },
+        "unsupported version");
+    requireFormatError(
+        [&] {
+            static_cast<void>(LevelIO::loadLevelString(
+                R"({"schemaVersion":2,"activeScene":1,"scenes":[]})", paths, "empty"));
+        },
+        "scenes");
+    requireFormatError(
+        [&] {
+            static_cast<void>(LevelIO::loadLevelString(
+                R"({"schemaVersion":2,"activeScene":7,"scenes":[
+                {"id":1,"name":"a","kind":"2d","objects":[]}]})", paths, "active"));
+        },
+        "activeScene");
+    requireFormatError(
+        [&] {
+            static_cast<void>(LevelIO::loadLevelString(
+                R"({"schemaVersion":2,"activeScene":1,"scenes":[
+                {"id":1,"name":"a","kind":"4d","objects":[]}]})", paths, "kind"));
+        },
+        "kind");
+    requireFormatError(
+        [&] {
+            static_cast<void>(LevelIO::loadLevelString(
+                R"({"schemaVersion":2,"activeScene":1,"scenes":[
+                {"id":1,"name":"a","kind":"2d","objects":[]},
+                {"id":1,"name":"b","kind":"3d","objects":[]}]})", paths, "duplicate"));
+        },
+        "duplicate scene ID");
+}
+
+void testMath3D() {
+    using namespace mario::core;
+
+    const auto ortho = orthographic(0.0F, 10.0F, 0.0F, 20.0F, -1.0F, 1.0F);
+    const auto center = transformPoint(ortho, {5.0F, 10.0F, 0.0F});
+    require(near(center.x, 0.0F) && near(center.y, 0.0F) && near(center.z, 0.5F),
+        "Orthographic projection did not center the view");
+    const auto corner = transformPoint(ortho, {10.0F, 20.0F, 0.0F});
+    require(near(corner.x, 1.0F) && near(corner.y, 1.0F),
+        "Orthographic projection did not map the top-right corner");
+
+    const auto placed = transformPoint(
+        composeTransform({10.0F, 0.0F, 0.0F}, {0.0F, 90.0F, 0.0F}, {2.0F, 2.0F, 2.0F}),
+        {1.0F, 0.0F, 0.0F});
+    require(near(placed.x, 10.0F) && near(placed.y, 0.0F) && near(placed.z, -2.0F),
+        "composeTransform must scale, then rotate, then translate");
+
+    const OrbitCamera camera;
+    const float aspect = 16.0F / 9.0F;
+    const auto viewProjection = orbitViewProjection(camera, aspect);
+    const auto target = transformPoint(viewProjection, camera.target);
+    require(near(target.x, 0.0F) && near(target.y, 0.0F) && target.z > 0.0F && target.z < 1.0F,
+        "The orbit camera must look at its target");
+    require(orbitCameraFrame(camera).eye.y > 0.0F, "The orbit camera must sit above the ground");
+
+    // Projecting a ground point and picking through the result must agree.
+    const Vec3 ground{100.0F, 0.0F, -50.0F};
+    const auto projected = transformPoint(viewProjection, ground);
+    const auto ray = orbitPickRay(camera, aspect, projected.x, projected.y);
+    const auto distance = intersectGround(ray);
+    require(distance.has_value(), "A ray toward the ground must hit it");
+    const auto hit = ray.at(*distance);
+    require(near(hit.x, ground.x, 0.5F) && near(hit.z, ground.z, 0.5F),
+        "Picking did not invert the camera projection");
+    require(!intersectGround({{0.0F, 10.0F, 0.0F}, {0.0F, 1.0F, 0.0F}}).has_value(),
+        "A ray pointing up must miss the ground");
+
+    const Ray down{{0.0F, 100.0F, 0.0F}, {0.0F, -1.0F, 0.0F}};
+    const auto boxHit = intersectBox(down, {-1.0F, -1.0F, -1.0F}, {1.0F, 1.0F, 1.0F});
+    require(boxHit.has_value() && near(*boxHit, 99.0F), "Ray-box intersection distance is wrong");
+    require(!intersectBox(down, {5.0F, -1.0F, -1.0F}, {7.0F, 1.0F, 1.0F}).has_value(),
+        "A ray beside a box must miss it");
+}
+
 } // namespace
 
 int main() {
@@ -397,6 +560,8 @@ int main() {
         testRoundTrip(paths);
         testAtomicSave(paths);
         testMovementAndPlayerTile(paths);
+        testScenesAndMeshes(paths);
+        testMath3D();
         std::cout << "All Mario core tests passed\n";
         return 0;
     } catch (const std::exception& error) {

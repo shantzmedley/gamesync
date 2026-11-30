@@ -7,10 +7,13 @@
 #include <string>
 #include <vector>
 
+#include "mario/core/Level.hpp"
 #include "mario/core/LevelStore.hpp"
+#include "mario/core/Math3D.hpp"
 #include "mario/core/World.hpp"
 #include "mario/editor/EditorPlayIntegration.hpp"
 #include "mario/editor/INetworkPlaySession.hpp"
+#include "mario/render/IRenderer.hpp"
 
 namespace mario::editor {
 
@@ -18,8 +21,22 @@ inline constexpr float GridSize = 32.0F;
 
 [[nodiscard]] float snapToGrid(float value);
 
-// A sprite ready to draw, in world coordinates. Produced by EditorSession so
-// rendering is a dumb projection and the layout logic is unit-testable.
+// Where a new mesh goes when the pointer hits the ground at `ground`: a cube
+// fills one grid cell and rests on the ground; a plane is centered on a grid
+// corner at ground level.
+[[nodiscard]] core::Vec3 meshPlacementPosition(core::MeshShape shape, core::Vec3 ground);
+
+// A position inside the scene view in normalized device coordinates: x runs
+// left to right and y bottom to top, both from -1 to 1.
+struct ViewPointer {
+    float x = 0.0F;
+    float y = 0.0F;
+};
+
+// World position under the pointer in a 2D scene.
+[[nodiscard]] core::Vec2 pointerToWorld2D(ViewPointer pointer);
+
+// A sprite ready to draw, in world coordinates.
 struct RenderSprite {
     core::StableId id = 0;
     core::Vec2 position{};
@@ -32,17 +49,35 @@ struct RenderSprite {
     bool preview = false;
 };
 
+// A mesh ready to draw. `position` is the mesh center.
+struct RenderMesh {
+    core::StableId id = 0;
+    core::MeshShape shape = core::MeshShape::Cube;
+    core::Vec3 position{};
+    core::Vec3 rotation{};
+    core::Vec3 scale{32.0F, 32.0F, 32.0F};
+    core::Color color{};
+    bool selected = false;
+    bool hasMovement = false;
+    bool preview = false;
+};
+
+// A player in the active scene. In a 2D scene `position` is the bottom-left
+// corner of the sprite; in a 3D scene it is the point the player stands on.
 struct RenderPlayer {
     std::uint32_t id = 0;
-    core::Vec2 position{};
+    core::Vec3 position{};
     float size = 32.0F;
     bool local = false;
     std::array<core::Vec2, 4> textureCoordinates{};
+    // Sprite tint for 2D scenes: white for the local player.
     core::Color tint{};
+    // Identifying color, used for the player's cube in 3D scenes.
+    core::Color color{};
 };
 
-// All editor state and behavior, independent of SDL, ImGui, and the file
-// system. Dependencies (level storage, network session) are injected.
+// All editor state and behavior, independent of SDL, ImGui, the GPU and the
+// file system. Dependencies (level storage, network session) are injected.
 class EditorSession {
 public:
     EditorSession(
@@ -53,36 +88,71 @@ public:
     bool loadLevel();
     bool save(const std::string& successMessage = "Saved level");
     [[nodiscard]] bool levelLoaded() const noexcept;
+    [[nodiscard]] const core::Level& level() const noexcept;
+    [[nodiscard]] const core::ProjectPaths& paths() const noexcept;
+
+    // Scenes. Selection, placement and rendering apply to the active scene.
+    [[nodiscard]] const core::Scene& activeScene() const noexcept;
+    [[nodiscard]] bool is3D() const noexcept;
+    // The active scene's objects.
     [[nodiscard]] core::World& world() noexcept;
     [[nodiscard]] const core::World& world() const noexcept;
-    [[nodiscard]] const core::ProjectPaths& paths() const noexcept;
+    // Adds a scene and makes it active. An empty name gets a default.
+    core::Scene* addScene(const std::string& name, core::SceneKind kind);
+    bool removeScene(core::StableId id);
+    // Allowed during play: the local player moves to the new scene.
+    bool switchScene(core::StableId id);
 
     // Status line
     [[nodiscard]] const std::string& status() const noexcept;
     void setStatus(std::string message);
 
-    // Selection & placement
+    // Selection
     [[nodiscard]] std::optional<core::StableId> selectedId() const noexcept;
     [[nodiscard]] core::GameObject* selectedObject();
     bool selectAt(core::Vec2 worldPosition);
+    bool selectWithRay(const core::Ray& ray);
+    bool deleteSelected();
+    [[nodiscard]] bool editingLocked() const noexcept;
+
+    // Sprite placement (2D scenes)
     void beginPlacement(std::size_t tileIndex);
-    void cancelPlacement();
     [[nodiscard]] std::optional<std::size_t> pendingTile() const noexcept;
     core::GameObject* placeAt(core::Vec2 worldPosition);
-    // Left click in the viewport: place, select, or report that editing is locked.
+    // Left click in a 2D scene: place, select, or report that editing is locked.
     void clickAt(core::Vec2 worldPosition);
-    [[nodiscard]] bool editingLocked() const noexcept;
+
+    // Mesh placement (3D scenes)
+    void beginMeshPlacement(core::MeshShape shape);
+    [[nodiscard]] std::optional<core::MeshShape> pendingMesh() const noexcept;
+    core::GameObject* placeMeshAt(core::Vec3 groundPosition);
+    // Left click in a 3D scene.
+    void clickRay(const core::Ray& ray);
+
+    // Cancels sprite or mesh placement.
+    void cancelPlacement();
+
+    // Pointer input for either scene kind. `aspect` is the view's width
+    // divided by its height.
+    [[nodiscard]] core::Ray pickRay(ViewPointer pointer, float aspect) const;
+    void click(ViewPointer pointer, float aspect);
+
+    // 3D scene camera
+    void orbitCamera(float yawDeltaDegrees, float pitchDeltaDegrees);
+    // Multiplies the camera distance; factors below 1 zoom in.
+    void zoomCamera(float factor);
 
     // Movement & sprite configuration
     core::Movement* addMovementToSelected();
     bool removeMovementFromSelected();
-    bool deleteSelected();
     void setPlayerTile(std::size_t tileIndex);
 
     // Play
     [[nodiscard]] bool playAvailable() const noexcept;
     [[nodiscard]] bool playing() const noexcept;
     [[nodiscard]] bool canStartPlay() const noexcept;
+    // True when the network session keeps players in different scenes apart.
+    [[nodiscard]] bool playReplicatesScenes() const noexcept;
     bool startLocalPlay();
     bool startHost(std::uint16_t port);
     bool startJoin(const std::string& host, std::uint16_t port);
@@ -92,25 +162,42 @@ public:
     [[nodiscard]] double playElapsedSeconds() const noexcept;
     [[nodiscard]] PlaySessionState playState() const;
     [[nodiscard]] std::string playStatus() const;
-    [[nodiscard]] EditorPlayIntegration& playIntegration() noexcept;
 
     // Returns true when the editor should quit (Escape while not playing).
     bool handleEscape();
 
-    // Rendering data
+    // Render data for the active scene
     [[nodiscard]] std::vector<RenderSprite> renderSprites(
         std::optional<core::Vec2> hoverWorld = std::nullopt) const;
+    [[nodiscard]] std::vector<RenderMesh> renderMeshes(
+        std::optional<core::Vec3> hoverGround = std::nullopt) const;
+    // Players in the active scene.
     [[nodiscard]] std::vector<RenderPlayer> renderPlayers() const;
 
+    // Draws the active scene: grid, objects, selection, placement preview and
+    // players.
+    void render(
+        render::IRenderer& renderer,
+        float aspect,
+        std::optional<ViewPointer> hover = std::nullopt) const;
+
 private:
+    void render2D(render::IRenderer& renderer, std::optional<ViewPointer> hover) const;
+    void render3D(
+        render::IRenderer& renderer,
+        float aspect,
+        std::optional<ViewPointer> hover) const;
+    void clearSceneState();
+    void bindPlayScene();
     void onPlayStarted(std::string message);
     void reportStartFailure(const std::string& error, const char* fallback);
 
     std::unique_ptr<core::ILevelStore> store_;
-    core::World world_;
+    core::Level level_;
     EditorPlayIntegration play_;
     std::optional<core::StableId> selected_;
     std::optional<std::size_t> pendingTile_;
+    std::optional<core::MeshShape> pendingMesh_;
     double playElapsed_ = 0.0;
     std::string status_ = "Initializing";
     bool levelLoaded_ = false;

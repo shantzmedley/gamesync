@@ -51,20 +51,21 @@ bool pumpUntil(const ScenarioOptions& options, Pump&& pump, Predicate&& predicat
     return predicate();
 }
 
-std::size_t authoredObjectCount(const core::World& world) {
-    return world.objects().size();
+PlaySceneBinding activeSceneBinding(const core::Level& level) {
+    return {
+        static_cast<std::uint32_t>(level.activeSceneId()),
+        level.activeScene().kind == core::SceneKind::ThreeD ? PlayPlane::XZ : PlayPlane::XY};
 }
 
 } // namespace
 
 ScenarioResult runLoopbackScenario(
-    const core::World& world,
+    const core::Level& level,
     const SessionFactory& factory,
     const ScenarioOptions& options) {
     try {
-        auto authoring = world;
-        const auto objectCount = authoredObjectCount(authoring);
-        EditorPlayIntegration integration{authoring, factory()};
+        EditorPlayIntegration integration{factory()};
+        integration.setLocalScene(activeSceneBinding(level));
         std::string error;
         require(integration.startLocalHost(error), "Play failed to start: " + error);
 
@@ -102,9 +103,6 @@ ScenarioResult runLoopbackScenario(
         integration.stop();
         integration.stop();
         require(!integration.running(), "session still running after stop");
-        require(
-            authoredObjectCount(authoring) == objectCount,
-            "runtime players leaked into authoring data");
         return {true, "Mario network smoke passed"};
     } catch (const std::exception& error) {
         return {false, std::string("Mario network smoke failed: ") + error.what()};
@@ -112,14 +110,14 @@ ScenarioResult runLoopbackScenario(
 }
 
 ScenarioResult runTwoPlayerScenario(
-    const core::World& world,
+    const core::Level& level,
     const SessionFactory& factory,
     const ScenarioOptions& options) {
     try {
-        auto hostWorld = world;
-        auto clientWorld = world;
-        EditorPlayIntegration host{hostWorld, factory()};
-        EditorPlayIntegration client{clientWorld, factory()};
+        EditorPlayIntegration host{factory()};
+        EditorPlayIntegration client{factory()};
+        host.setLocalScene(activeSceneBinding(level));
+        client.setLocalScene(activeSceneBinding(level));
 
         std::string error;
         require(host.startLocalHost(error, 0), "host failed to start: " + error);

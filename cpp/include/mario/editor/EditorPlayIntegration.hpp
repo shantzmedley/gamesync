@@ -24,6 +24,9 @@ struct RuntimePlayerProxy {
     std::uint32_t id = 0;
     float x = 0.0F;
     float y = 0.0F;
+    float z = 0.0F;
+    // 0 when the transport does not replicate scenes.
+    std::uint32_t sceneId = 0;
     float size = 32.0F;
     bool local = false;
     std::uint8_t red = 255;
@@ -35,11 +38,11 @@ struct RuntimePlayerProxy {
     const ViewportInputState& input,
     bool playing);
 
+// Runtime play state. It never touches authoring data: players exist only in
+// network snapshots.
 class EditorPlayIntegration {
 public:
-    EditorPlayIntegration(
-        core::World& authoringWorld,
-        std::unique_ptr<INetworkPlaySession> session);
+    explicit EditorPlayIntegration(std::unique_ptr<INetworkPlaySession> session);
 
     [[nodiscard]] bool available() const noexcept;
     [[nodiscard]] bool running() const noexcept;
@@ -51,6 +54,10 @@ public:
     void pump(float deltaSeconds);
     void stop() noexcept;
     void submitViewportInput(const ViewportInputState& input);
+    // Sends an already-normalized direction.
+    void submitInput(PlayInput input);
+    void setLocalScene(PlaySceneBinding scene);
+    [[nodiscard]] bool replicatesScenes() const noexcept;
 
     [[nodiscard]] std::optional<std::uint16_t> boundPort() const;
     [[nodiscard]] std::optional<std::uint32_t> localPlayerId() const;
@@ -58,11 +65,7 @@ public:
     [[nodiscard]] std::vector<PlaySessionEvent> drainEvents();
     [[nodiscard]] std::vector<RuntimePlayerProxy> runtimePlayers() const;
 
-    [[nodiscard]] core::World& authoringWorld() noexcept;
-    [[nodiscard]] const core::World& authoringWorld() const noexcept;
-
 private:
-    core::World& authoringWorld_;
     PlaySessionController controller_;
 };
 

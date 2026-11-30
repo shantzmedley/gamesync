@@ -28,10 +28,8 @@ PlayInput normalizedViewportInput(
 }
 
 EditorPlayIntegration::EditorPlayIntegration(
-    core::World& authoringWorld,
     std::unique_ptr<INetworkPlaySession> session)
-    : authoringWorld_(authoringWorld),
-      controller_(
+    : controller_(
           session ? std::move(session) : createUnavailableNetworkPlaySession()) {}
 
 bool EditorPlayIntegration::available() const noexcept {
@@ -75,6 +73,18 @@ void EditorPlayIntegration::submitViewportInput(const ViewportInputState& input)
     controller_.submitInput(normalizedViewportInput(input, running()));
 }
 
+void EditorPlayIntegration::submitInput(const PlayInput input) {
+    controller_.submitInput(input);
+}
+
+void EditorPlayIntegration::setLocalScene(const PlaySceneBinding scene) {
+    controller_.setLocalScene(scene);
+}
+
+bool EditorPlayIntegration::replicatesScenes() const noexcept {
+    return controller_.replicatesScenes();
+}
+
 std::optional<std::uint16_t> EditorPlayIntegration::boundPort() const {
     return controller_.boundPort();
 }
@@ -102,32 +112,25 @@ std::vector<RuntimePlayerProxy> EditorPlayIntegration::runtimePlayers() const {
     proxies.reserve(snapshot->entities.size());
     for (const auto& entity : snapshot->entities) {
         const bool local = localPlayer.has_value() && entity.id == *localPlayer;
-        proxies.push_back({
-            entity.id,
-            entity.x,
-            entity.y,
-            32.0F,
-            local,
-            local
-                ? static_cast<std::uint8_t>(65)
-                : static_cast<std::uint8_t>(150 + (entity.id * 37U) % 90U),
-            local
-                ? static_cast<std::uint8_t>(225)
-                : static_cast<std::uint8_t>(70 + (entity.id * 53U) % 100U),
-            local
-                ? static_cast<std::uint8_t>(95)
-                : static_cast<std::uint8_t>(155 + (entity.id * 29U) % 90U)
-        });
+        RuntimePlayerProxy proxy;
+        proxy.id = entity.id;
+        proxy.x = entity.x;
+        proxy.y = entity.y;
+        proxy.z = entity.z;
+        proxy.sceneId = entity.sceneId;
+        proxy.local = local;
+        proxy.red = local
+            ? static_cast<std::uint8_t>(65)
+            : static_cast<std::uint8_t>(150 + (entity.id * 37U) % 90U);
+        proxy.green = local
+            ? static_cast<std::uint8_t>(225)
+            : static_cast<std::uint8_t>(70 + (entity.id * 53U) % 100U);
+        proxy.blue = local
+            ? static_cast<std::uint8_t>(95)
+            : static_cast<std::uint8_t>(155 + (entity.id * 29U) % 90U);
+        proxies.push_back(proxy);
     }
     return proxies;
-}
-
-core::World& EditorPlayIntegration::authoringWorld() noexcept {
-    return authoringWorld_;
-}
-
-const core::World& EditorPlayIntegration::authoringWorld() const noexcept {
-    return authoringWorld_;
 }
 
 } // namespace mario::editor
