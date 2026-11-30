@@ -38,3 +38,4 @@ app/bin
 *.zip
 *.tar.gz
 *.rar
+/scripts/dxc-wsl-wrapper.sh

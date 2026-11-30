@@ -100,6 +100,12 @@ if(MARIO_ENABLE_NETWORK_PLAY)
                 "MARIO_ENABLE_NETWORK_PLAY requires SyncVibe::Runtime. "
                 "Ensure SYNCVIBE_BUILD_RUNTIME is enabled.")
         endif()
+
+        # SyncVibe only defines NOMINMAX for MSVC; clang on Windows needs it too.
+        if(WIN32 AND NOT MSVC AND TARGET syncvibe_runtime)
+            target_compile_definitions(syncvibe_runtime PRIVATE
+                WIN32_LEAN_AND_MEAN NOMINMAX)
+        endif()
     endif()
 endif()
 

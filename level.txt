@@ -1,5 +1,5 @@
 {
-  "activeScene": 5,
+  "activeScene": 4,
   "scenes": [
     {
       "camera": {
@@ -167,7 +167,45 @@
       "id": 4,
       "kind": "3d",
       "name": "Scene 4",
-      "objects": []
+      "objects": [
+        {
+          "UniqueId": 1,
+          "components": [
+            {
+              "properties": {
+                "UniqueId": 1,
+                "color": {
+                  "w": 1.0,
+                  "x": 0.8500000238418579,
+                  "y": 0.44999998807907104,
+                  "z": 0.25
+                },
+                "shape": "cube"
+              },
+              "type": "mario.components.MeshRenderer"
+            }
+          ],
+          "name": "Cube",
+          "transform": {
+            "position": {
+              "x": -16.0,
+              "y": 16.0,
+              "z": 16.0
+            },
+            "rotation": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "scale": {
+              "x": 32.0,
+              "y": 32.0,
+              "z": 32.0
+            }
+          },
+          "zIndex": 0
+        }
+      ]
     },
     {
       "camera": {
