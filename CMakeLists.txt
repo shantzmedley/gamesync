@@ -42,6 +42,24 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
+# Scripted behaviors live one-per-file in cpp/src/gamescripts and register
+# themselves with MARIO_REGISTER_SCRIPT at static initialization. An OBJECT
+# library (not a static archive) puts the .obj files directly on the final
+# link line, so the linker cannot drop the unreferenced registrar objects.
+# Adding a new .cpp file in that folder is all a behavior needs.
+add_library(mario_gamescripts OBJECT
+    cpp/src/gamescripts/ScriptRegistry.cpp
+)
+target_include_directories(mario_gamescripts PUBLIC cpp/include)
+# Usage requirements only: nlohmann_json's include path for the headers this
+# library's sources include. OBJECT libraries do not link.
+target_link_libraries(mario_gamescripts PUBLIC nlohmann_json::nlohmann_json)
+target_compile_features(mario_gamescripts PUBLIC cxx_std_20)
+
+file(GLOB MARIO_GAMESCRIPTS_SOURCES CONFIGURE_DEPENDS cpp/src/gamescripts/*.cpp)
+list(REMOVE_ITEM MARIO_GAMESCRIPTS_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/cpp/src/gamescripts/ScriptRegistry.cpp")
+target_sources(mario_gamescripts PRIVATE ${MARIO_GAMESCRIPTS_SOURCES})
+
 add_library(mario_core
     cpp/src/core/Level.cpp
     cpp/src/core/LevelIO.cpp
@@ -51,8 +69,8 @@ add_library(mario_core
     cpp/src/core/World.cpp
 )
 add_library(Mario::Core ALIAS mario_core)
+target_link_libraries(mario_core PUBLIC nlohmann_json::nlohmann_json mario_gamescripts)
 target_include_directories(mario_core PUBLIC cpp/include)
-target_link_libraries(mario_core PUBLIC nlohmann_json::nlohmann_json)
 target_compile_features(mario_core PUBLIC cxx_std_20)
 
 if(MSVC)
@@ -163,7 +181,7 @@ if(MARIO_BUILD_TESTS)
     target_link_libraries(mario_test_support PUBLIC Mario::EditorIntegration)
 
     add_executable(mario_editor_tests cpp/tests/EditorTests.cpp)
-    target_link_libraries(mario_editor_tests PRIVATE mario_test_support)
+    target_link_libraries(mario_editor_tests PRIVATE mario_test_support mario_gamescripts)
     add_test(NAME mario_editor_tests COMMAND mario_editor_tests)
     set_tests_properties(mario_editor_tests PROPERTIES TIMEOUT 20)
 
@@ -350,6 +368,7 @@ if(MARIO_BUILD_EDITOR)
         Mario::Core
         Mario::EditorIntegration
         Mario::Play
+        mario_gamescripts
         mario_imgui
         SDL3::SDL3
     )

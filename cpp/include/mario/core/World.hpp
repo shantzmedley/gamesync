@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <variant>
@@ -90,6 +91,17 @@ struct Movement {
     nlohmann::json preservedComponent = nlohmann::json::object();
 };
 
+// A scripted movement behavior from cpp/src/gamescripts, attached to a
+// sprite: `typeName` selects the behavior (see gamescripts::ScriptRegistry)
+// and `properties` holds its named float values. Offsets the sprite from its
+// authored position while Play runs.
+struct ScriptedMovement {
+    StableId id = 0;
+    std::string typeName;
+    std::map<std::string, float> properties;
+    nlohmann::json preservedComponent = nlohmann::json::object();
+};
+
 enum class MeshShape { Cube, Plane };
 
 struct MeshRenderer {
@@ -99,7 +111,7 @@ struct MeshRenderer {
     nlohmann::json preservedComponent = nlohmann::json::object();
 };
 
-using Component = std::variant<SpriteRenderer, Movement, MeshRenderer, UnknownComponent>;
+using Component = std::variant<SpriteRenderer, Movement, ScriptedMovement, MeshRenderer, UnknownComponent>;
 
 struct GameObject {
     StableId id = 0;
@@ -113,6 +125,8 @@ struct GameObject {
     [[nodiscard]] const SpriteRenderer* spriteRenderer() const;
     [[nodiscard]] Movement* movement();
     [[nodiscard]] const Movement* movement() const;
+    [[nodiscard]] ScriptedMovement* scriptedMovement();
+    [[nodiscard]] const ScriptedMovement* scriptedMovement() const;
     [[nodiscard]] MeshRenderer* meshRenderer();
     [[nodiscard]] const MeshRenderer* meshRenderer() const;
 };
@@ -129,6 +143,10 @@ public:
 
     Movement& addMovement(GameObject& object);
     bool removeMovement(GameObject& object);
+    // Attaches `typeName` (a registered gamescript) with its default
+    // properties, replacing any scripted movement already on the object.
+    ScriptedMovement& addScriptedMovement(GameObject& object, const std::string& typeName);
+    bool removeScriptedMovement(GameObject& object);
     bool removeObject(StableId id);
 
     [[nodiscard]] std::size_t playerTile() const;

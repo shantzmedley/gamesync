@@ -10,11 +10,14 @@
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <system_error>
 #include <thread>
 #include <utility>
+
+#include "mario/gamescripts/Script.hpp"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -185,6 +188,45 @@ Json writeMovement(const Movement& movement) {
     return component;
 }
 
+// Reads any registered gamescript behavior: properties are the descriptor's
+// named floats, defaulting when absent. Unregistered types stay unknown
+// components (readObject decides).
+std::optional<ScriptedMovement> readScriptedMovement(const Json& component, const std::string_view type,
+                                                     const StableId id, const std::string_view source,
+                                                     const std::string& location) {
+    const auto& registry = gamescripts::ScriptRegistry::instance();
+    const auto* descriptor = registry.find(std::string{type});
+    if (descriptor == nullptr) { return std::nullopt; }
+    const auto& properties = required(component, "properties", source, location);
+    const auto propertiesLocation = location + ".properties";
+    ScriptedMovement movement;
+    movement.id = id;
+    movement.typeName = descriptor->typeName;
+    for (const auto& property : descriptor->properties) {
+        const Json* value = nullptr;
+        if (properties.is_object()) {
+            const auto found = properties.find(property.name);
+            if (found != properties.end() && !found->is_null()) { value = &*found; }
+        }
+        const float parsed = value == nullptr
+                                 ? property.default_value
+                                 : finiteFloat(*value, source, propertiesLocation + "." + property.name);
+        movement.properties[property.name] = parsed;
+    }
+    movement.preservedComponent = component;
+    return movement;
+}
+
+Json writeScriptedMovement(const ScriptedMovement& movement) {
+    Json component = movement.preservedComponent.is_object() ? movement.preservedComponent : Json::object();
+    component["type"] = movement.typeName;
+    auto& properties = component["properties"];
+    if (!properties.is_object()) { properties = Json::object(); }
+    properties["UniqueId"] = movement.id;
+    for (const auto& [name, value] : movement.properties) { properties[name] = value; }
+    return component;
+}
+
 MeshRenderer readMeshRenderer(const Json& component, const StableId id, const std::string_view source,
                               const std::string& location) {
     const auto& properties = required(component, "properties", source, location);
@@ -262,6 +304,8 @@ GameObject readObject(const Json& objectJson, const ProjectPaths& paths, const s
             object.components.emplace_back(readMovement(component, id, source, componentLocation));
         } else if (type == MeshRendererType) {
             object.components.emplace_back(readMeshRenderer(component, id, source, componentLocation));
+        } else if (const auto scripted = readScriptedMovement(component, type, id, source, componentLocation)) {
+            object.components.emplace_back(std::move(*scripted));
         } else {
             object.components.emplace_back(UnknownComponent{id, type, component});
         }
@@ -315,6 +359,8 @@ Json writeObject(const GameObject& object, const ProjectPaths& paths) {
                     output["components"].push_back(writeSpriteRenderer(value, paths));
                 } else if constexpr (std::is_same_v<Value, Movement>) {
                     output["components"].push_back(writeMovement(value));
+                } else if constexpr (std::is_same_v<Value, ScriptedMovement>) {
+                    output["components"].push_back(writeScriptedMovement(value));
                 } else if constexpr (std::is_same_v<Value, MeshRenderer>) {
                     output["components"].push_back(writeMeshRenderer(value));
                 } else {

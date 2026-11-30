@@ -1,6 +1,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <string>
 
@@ -10,6 +11,7 @@
 #include "mario/editor/EditorSession.hpp"
 #include "mario/editor/NetworkScenarios.hpp"
 #include "mario/editor/Viewport.hpp"
+#include "mario/gamescripts/Script.hpp"
 #include "mario/render/Geometry.hpp"
 #include "mario/render/RecordingRenderer.hpp"
 #include "support/FakeNetworkPlaySession.hpp"
@@ -189,6 +191,77 @@ void test2DCamera() {
     REQUIRE(size.y < WorldHeight);
     REQUIRE(near(size.x, WorldWidth / session->camera2D().zoom, 0.001F));
     REQUIRE(near(size.y, WorldHeight / session->camera2D().zoom, 0.001F));
+}
+
+void testScriptedComponents() {
+    using mario::gamescripts::ScriptRegistry;
+    Fixture fixture;
+    auto session = fixture.makeSession();
+    session->beginPlacement(0);
+    session->clickAt({0.0F, 0.0F});
+    auto* object = session->selectedObject();
+    REQUIRE(object != nullptr);
+
+    // Both gamescripts are registered at load time.
+    const auto& registry = ScriptRegistry::instance();
+    const auto sineType = registry.find("mario.components.SineWaveMovement");
+    const auto circularType = registry.find("mario.components.CircularMovement");
+    REQUIRE(sineType != nullptr);
+    REQUIRE(circularType != nullptr);
+    REQUIRE(registry.all().size() >= 2);
+
+    // Attach, edit and remove a sine wave component.
+    auto* sine = session->addScriptedToSelected("mario.components.SineWaveMovement");
+    REQUIRE(sine != nullptr);
+    REQUIRE(object->scriptedMovement() == sine);
+    REQUIRE(sine->properties.at("amplitude") == 64.0F);
+    REQUIRE(sine->properties.at("frequency") == 1.0F);
+    sine->properties["amplitude"] = 32.0F;
+    REQUIRE(session->removeScriptedFromSelected());
+    REQUIRE(object->scriptedMovement() == nullptr);
+    REQUIRE(!session->removeScriptedFromSelected());
+
+    // Attach a circular movement component and check its offsets.
+    auto* circular = session->addScriptedToSelected("mario.components.CircularMovement");
+    REQUIRE(circular != nullptr);
+    REQUIRE(object->scriptedMovement() == circular);
+    REQUIRE(circular->properties.at("radius") == 64.0F);
+    REQUIRE(circular->properties.at("speed") == 90.0F);
+    // A quarter period at 90 deg/s is (0, radius).
+    const auto quarter = circularType->offset(circular->properties, 1.0);
+    REQUIRE(near(quarter.x, 0.0F, 0.001F));
+    REQUIRE(near(quarter.y, 64.0F, 0.001F));
+
+    // Sine wave offsets are vertical and bounded by the amplitude.
+    std::map<std::string, float> sineProperties;
+    for (const auto& property : sineType->properties) { sineProperties[property.name] = property.default_value; }
+    sineProperties["amplitude"] = 32.0F;
+    const auto peak = sineType->offset(sineProperties, 0.25);
+    REQUIRE(near(peak.x, 0.0F, 0.001F));
+    REQUIRE(near(peak.y, 32.0F, 0.001F));
+
+    // Scripted components persist through save and load with their values.
+    REQUIRE(session->save());
+    core::MemoryLevelStore reload{core::ProjectPaths{"."}, fixture.store->contents()};
+    const core::Level reloadedLevel = reload.load();
+    const auto& reloaded = reloadedLevel.activeScene().world;
+    REQUIRE(reloaded.objects().size() == 1);
+    const auto& loaded = reloaded.objects().front();
+    REQUIRE(loaded.scriptedMovement() != nullptr);
+    REQUIRE(loaded.scriptedMovement()->typeName == "mario.components.CircularMovement");
+    REQUIRE(near(loaded.scriptedMovement()->properties.at("radius"), 64.0F, 0.001F));
+
+    // Play applies the circular offset to the rendered position.
+    REQUIRE(session->startLocalPlay());
+    for (int i = 0; i < 30; ++i) { session->update(1.0F / 60.0F); }
+    const auto sprites = session->renderSprites();
+    REQUIRE(sprites.size() == 1);
+    const auto& sprite = sprites.front();
+    // Somewhere along the first 90 degrees of the circle.
+    const auto expected = circularType->offset(circular->properties, session->playElapsedSeconds());
+    REQUIRE(near(sprite.position.x, expected.x + object->transform.position.x, 0.01F));
+    REQUIRE(near(sprite.position.y, expected.y + object->transform.position.y, 0.01F));
+    session->stopPlay();
 }
 
 void testPlayLifecycleAndEditingLock() {
@@ -582,6 +655,7 @@ int main() {
     testCommandLine();
     testScenariosWithFakeNetwork();
     testScenesAnd3DEditing();
+    testScriptedComponents();
     testSceneRendering();
     testNetworkedScenes();
     if (failures != 0) {

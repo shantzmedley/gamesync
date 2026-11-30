@@ -7,11 +7,13 @@
 #include <utility>
 
 #include "mario/editor/Viewport.hpp"
+#include "mario/gamescripts/Script.hpp"
 
 namespace mario::editor {
 
 using core::Color;
 using core::GameObject;
+using core::ScriptedMovement;
 using core::StableId;
 using core::Vec2;
 using core::Vec3;
@@ -429,6 +431,32 @@ bool EditorSession::removeMovementFromSelected() {
     return true;
 }
 
+ScriptedMovement* EditorSession::addScriptedToSelected(const std::string& typeName) {
+    auto* object = selectedObject();
+    const auto* descriptor = gamescripts::ScriptRegistry::instance().find(typeName);
+    if (object == nullptr || editingLocked() || object->spriteRenderer() == nullptr || descriptor == nullptr) {
+        return nullptr;
+    }
+    auto& movement = world().addScriptedMovement(*object, typeName);
+    for (const auto& property : descriptor->properties) {
+        movement.properties[property.name] = property.default_value;
+    }
+    status_ = "Added " + descriptor->label + " to object " + std::to_string(object->id);
+    return &movement;
+}
+
+ScriptedMovement* EditorSession::scriptedOnSelected() {
+    auto* object = selectedObject();
+    return object == nullptr ? nullptr : object->scriptedMovement();
+}
+
+bool EditorSession::removeScriptedFromSelected() {
+    auto* object = selectedObject();
+    if (object == nullptr || editingLocked() || !world().removeScriptedMovement(*object)) { return false; }
+    status_ = "Removed scripted movement";
+    return true;
+}
+
 void EditorSession::setPlayerTile(const std::size_t tileIndex) {
     if (editingLocked() || tileIndex >= core::PaletteTileCount) { return; }
     world().setPlayerTile(tileIndex);
@@ -552,6 +580,16 @@ std::vector<RenderSprite> EditorSession::renderSprites(const std::optional<Vec2>
                 const auto offset = core::movementOffset(*movement, playElapsed_);
                 sprite.position.x += offset.x;
                 sprite.position.y += offset.y;
+            }
+        } else if (const auto* scripted = object.scriptedMovement()) {
+            const auto* descriptor = gamescripts::ScriptRegistry::instance().find(scripted->typeName);
+            if (descriptor != nullptr) {
+                sprite.hasMovement = true;
+                if (running) {
+                    const auto offset = descriptor->offset(scripted->properties, playElapsed_);
+                    sprite.position.x += offset.x;
+                    sprite.position.y += offset.y;
+                }
             }
         }
         sprites.push_back(sprite);

@@ -171,6 +171,11 @@ public:
     // Movement & sprite configuration
     core::Movement* addMovementToSelected();
     bool removeMovementFromSelected();
+    // Attaches any registered gamescript behavior (see
+    // cpp/src/gamescripts and gamescripts::ScriptRegistry).
+    core::ScriptedMovement* addScriptedToSelected(const std::string& typeName);
+    core::ScriptedMovement* scriptedOnSelected();
+    bool removeScriptedFromSelected();
     void setPlayerTile(std::size_t tileIndex);
 
     // Play

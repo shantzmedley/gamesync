@@ -34,6 +34,20 @@ const Movement* GameObject::movement() const {
     return nullptr;
 }
 
+ScriptedMovement* GameObject::scriptedMovement() {
+    for (auto& component : components) {
+        if (auto* value = std::get_if<ScriptedMovement>(&component)) { return value; }
+    }
+    return nullptr;
+}
+
+const ScriptedMovement* GameObject::scriptedMovement() const {
+    for (const auto& component : components) {
+        if (const auto* value = std::get_if<ScriptedMovement>(&component)) { return value; }
+    }
+    return nullptr;
+}
+
 MeshRenderer* GameObject::meshRenderer() {
     for (auto& component : components) {
         if (auto* value = std::get_if<MeshRenderer>(&component)) { return value; }
@@ -115,6 +129,28 @@ Movement& World::addMovement(GameObject& object) {
     movement.id = nextComponentId_++;
     object.components.emplace_back(std::move(movement));
     return std::get<Movement>(object.components.back());
+}
+
+ScriptedMovement& World::addScriptedMovement(GameObject& object, const std::string& typeName) {
+    if (auto* existing = object.scriptedMovement()) {
+        existing->typeName = typeName;
+        existing->properties = {};
+        return *existing;
+    }
+    ScriptedMovement movement;
+    movement.id = nextComponentId_++;
+    movement.typeName = typeName;
+    object.components.emplace_back(std::move(movement));
+    return std::get<ScriptedMovement>(object.components.back());
+}
+
+bool World::removeScriptedMovement(GameObject& object) {
+    const auto found = std::find_if(object.components.begin(), object.components.end(), [](const Component& component) {
+        return std::holds_alternative<ScriptedMovement>(component);
+    });
+    if (found == object.components.end()) { return false; }
+    object.components.erase(found);
+    return true;
 }
 
 bool World::removeMovement(GameObject& object) {

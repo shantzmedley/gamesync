@@ -27,6 +27,7 @@
 #include "mario/editor/ui/Icons.hpp"
 #include "mario/editor/ui/Theme.hpp"
 #include "mario/editor/ui/Widgets.hpp"
+#include "mario/gamescripts/Script.hpp"
 
 namespace mario::editor {
 namespace {
@@ -415,8 +416,48 @@ struct EditorApp::Impl {
             });
             ui::hint("Moves back and forth while Play runs");
             if (ImGui::Button("Remove Movement")) { session->removeMovementFromSelected(); }
-        } else if (ImGui::Button("Add Movement")) {
-            session->addMovementToSelected();
+        } else if (auto* scripted = selected->scriptedMovement()) {
+            // Property rows come from the behavior's descriptor, so a new
+            // gamescript needs no editor code.
+            const auto* descriptor = gamescripts::ScriptRegistry::instance().find(scripted->typeName);
+            if (descriptor != nullptr) {
+                for (const auto& property : descriptor->properties) {
+                    float value = scripted->properties.count(property.name) > 0
+                                     ? scripted->properties[property.name]
+                                     : property.default_value;
+                    ui::propertyRow(property.name.c_str(), [&] {
+                        if (ImGui::DragFloat(("##" + property.name).c_str(), &value, property.step, property.minimum,
+                                              property.maximum, "%.2f")) {
+                            value = std::clamp(value, property.minimum, property.maximum);
+                            scripted->properties[property.name] = value;
+                            session->setStatus("Edited " + property.name);
+                        }
+                    });
+                }
+                if (ImGui::Button(("Remove " + descriptor->label).c_str())) { session->removeScriptedFromSelected(); }
+            }
+        }
+        if (session->is3D()) {
+            // 3D meshes keep the simple Movement toggle; scripted components
+            // are 2D-sprite only.
+            if (selected->movement() == nullptr && ImGui::Button("Add Movement")) { session->addMovementToSelected(); }
+        } else if (selected->spriteRenderer() != nullptr) {
+            // 2D sprites get the component menu: Movement plus every
+            // registered gamescript.
+            if (ImGui::Button("Add Component")) { ImGui::OpenPopup("##components"); }
+            if (ImGui::BeginPopup("##components")) {
+                ImGui::BeginDisabled(selected->movement() != nullptr || selected->scriptedMovement() != nullptr);
+                if (ImGui::MenuItem("Movement (ping-pong)")) { session->addMovementToSelected(); }
+                ImGui::EndDisabled();
+                for (const auto& script : gamescripts::ScriptRegistry::instance().all()) {
+                    ImGui::BeginDisabled(selected->movement() != nullptr || selected->scriptedMovement() != nullptr);
+                    if (ImGui::MenuItem(script.label.c_str())) { session->addScriptedToSelected(script.typeName); }
+                    ImGui::EndDisabled();
+                }
+                ImGui::Separator();
+                ImGui::TextDisabled("One scripted movement per sprite");
+                ImGui::EndPopup();
+            }
         }
         ImGui::Separator();
         if (ui::iconButton(MARIO_ICON_TRASH, "delete", true, "Delete the selected object")) {
