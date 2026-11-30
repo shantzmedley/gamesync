@@ -18,8 +18,10 @@
 namespace mario::editor {
 
 inline constexpr float GridSize = 32.0F;
+inline constexpr std::array<float, 3> SnapSteps{{16.0F, GridSize, 64.0F}};
 
 [[nodiscard]] float snapToGrid(float value);
+[[nodiscard]] float snapToGrid(float value, float snapStep);
 
 // Where a new mesh goes when the pointer hits the ground at `ground`: a cube
 // fills one grid cell and rests on the ground; a plane is centered on a grid
@@ -33,8 +35,20 @@ struct ViewPointer {
     float y = 0.0F;
 };
 
-// World position under the pointer in a 2D scene.
-[[nodiscard]] core::Vec2 pointerToWorld2D(ViewPointer pointer);
+// Editor view of a 2D scene: `center` is the world point at the middle of the
+// view and `zoom` scales the visible area. Transient editor state, never saved
+// into the level.
+struct Camera2D {
+    core::Vec2 center{};
+    float zoom = 1.0F;
+};
+
+// The visible world rectangle for a camera over a view with `aspect`
+// (width / height): width is WorldWidth / zoom, keeping the level height
+// constant like a fixed 16:9 window.
+[[nodiscard]] core::Vec2 viewSize2D(float zoom, float aspect);
+// World position under the pointer for a 2D camera.
+[[nodiscard]] core::Vec2 pointerToWorld2D(ViewPointer pointer, const Camera2D& camera, float aspect);
 
 // A sprite ready to draw, in world coordinates.
 struct RenderSprite {
@@ -140,6 +154,20 @@ public:
     // Multiplies the camera distance; factors below 1 zoom in.
     void zoomCamera(float factor);
 
+    // 2D scene camera. `wheelDelta` is the mouse-wheel notches; zooming is
+    // anchored at `anchor` so the world point under it stays under it.
+    void zoomCamera2D(float wheelDelta, std::optional<ViewPointer> anchor);
+    // Pans by view-space pixels: x right, y up.
+    void panCamera2D(float deltaX, float deltaY);
+    void resetCamera2D();
+    [[nodiscard]] const Camera2D& camera2D() const noexcept;
+
+    // 2D placement snapping. `step` is the snap step in world units.
+    void setSnapStep(float step);
+    [[nodiscard]] float snapStep() const noexcept;
+    // Cycles through SnapSteps; positive selects a finer step.
+    void cycleSnapStep(int direction);
+
     // Movement & sprite configuration
     core::Movement* addMovementToSelected();
     bool removeMovementFromSelected();
@@ -175,7 +203,7 @@ public:
     void render(render::IRenderer& renderer, float aspect, std::optional<ViewPointer> hover = std::nullopt) const;
 
 private:
-    void render2D(render::IRenderer& renderer, std::optional<ViewPointer> hover) const;
+    void render2D(render::IRenderer& renderer, float aspect, std::optional<ViewPointer> hover) const;
     void render3D(render::IRenderer& renderer, float aspect, std::optional<ViewPointer> hover) const;
     void clearSceneState();
     void bindPlayScene();
@@ -188,6 +216,8 @@ private:
     std::optional<core::StableId> selected_;
     std::optional<std::size_t> pendingTile_;
     std::optional<core::MeshShape> pendingMesh_;
+    Camera2D camera2D_{};
+    float snapStep_ = GridSize;
     double playElapsed_ = 0.0;
     std::string status_ = "Initializing";
     bool levelLoaded_ = false;

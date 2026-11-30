@@ -358,6 +358,14 @@ struct EditorApp::Impl {
             std::snprintf(position, sizeof(position), "%.0f, %.0f", selected->transform.position.x,
                           selected->transform.position.y);
             ui::propertyRow("Position", [&] { ImGui::TextUnformatted(position); });
+            ui::propertyRow("Size", [&] {
+                float scale[2] = {selected->transform.scale.x, selected->transform.scale.y};
+                if (ImGui::DragFloat2("##size", scale, 1.0F, 1.0F, 4096.0F, "%.0f")) {
+                    selected->transform.scale.x = std::max(1.0F, scale[0]);
+                    selected->transform.scale.y = std::max(1.0F, scale[1]);
+                    session->setStatus("Edited sprite size");
+                }
+            });
             char zIndex[32];
             std::snprintf(zIndex, sizeof(zIndex), "%d", selected->zIndex);
             ui::propertyRow("Z index", [&] { ImGui::TextUnformatted(zIndex); });
@@ -484,6 +492,20 @@ struct EditorApp::Impl {
                                                   core::PaletteTileCount, 14, session->world().playerTile(), 32.0F)) {
                 session->setPlayerTile(*clicked);
             }
+
+            ImGui::Separator();
+            ui::sectionHeader(MARIO_ICON_CAMERA, "2D view");
+            const float steps[] = {16.0F, 32.0F, 64.0F};
+            int step = session->snapStep() == 16.0F ? 0 : session->snapStep() == 64.0F ? 2 : 1;
+            ui::propertyRow("Snap", [&] {
+                if (ImGui::Combo("##snap", &step, "16 units\0 32 units\0 64 units\0", -1)) {
+                    session->setSnapStep(steps[step]);
+                }
+            });
+            if (ImGui::Button("Reset camera")) { session->resetCamera2D(); }
+            ui::hint("Wheel: zoom (at cursor)");
+            ui::hint("Middle-drag: pan");
+            ui::hint("[: finer snap  ]: coarser snap");
         }
         ImGui::EndDisabled();
         ImGui::End();
@@ -530,8 +552,16 @@ struct EditorApp::Impl {
                     session->orbitCamera(-io.MouseDelta.x * 0.4F, io.MouseDelta.y * 0.4F);
                 }
                 if (io.MouseWheel != 0.0F) { session->zoomCamera(std::pow(0.9F, io.MouseWheel)); }
-            } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-                session->cancelPlacement();
+            } else {
+                const auto& io = ImGui::GetIO();
+                if (io.MouseWheel != 0.0F) { session->zoomCamera2D(io.MouseWheel, hover); }
+                if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
+                    session->panCamera2D(-io.MouseDelta.x, -io.MouseDelta.y);
+                }
+                if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket)) { session->cycleSnapStep(-1); }
+                if (ImGui::IsKeyPressed(ImGuiKey_RightBracket)) { session->cycleSnapStep(1); }
+                if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl, ImGuiKey_0)) { session->resetCamera2D(); }
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) { session->cancelPlacement(); }
             }
         } else {
             hover.reset();

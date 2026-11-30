@@ -18,6 +18,12 @@ using core::Vec3;
 
 namespace {
 
+// The un-zoomed 2D view is centered on the level's center: the left edge sits
+// at CameraPosition and the view spans WorldWidth x WorldHeight.
+Vec2 defaultCameraCenter2D() {
+    return {CameraPosition.x + WorldWidth * 0.5F, CameraPosition.y + WorldHeight * 0.5F};
+}
+
 constexpr Color GridColor{0.24F, 0.26F, 0.31F, 1.0F};
 constexpr Color AxisColor{0.42F, 0.45F, 0.52F, 1.0F};
 constexpr Color SelectionColor{1.0F, 0.82F, 0.24F, 1.0F};
@@ -25,6 +31,12 @@ constexpr Color MovementColor{0.35F, 0.67F, 1.0F, 1.0F};
 constexpr Color LocalPlayerColor{1.0F, 1.0F, 1.0F, 1.0F};
 constexpr float GroundExtent = 640.0F;
 constexpr float DegreesToRadians = 3.14159265358979323846F / 180.0F;
+// Wheel notches apply 10% steps; the range keeps the level legible.
+constexpr float ZoomStep = 1.1F;
+constexpr float MinZoom = 0.25F;
+constexpr float MaxZoom = 8.0F;
+// Hide the grid when a cell would be smaller than this on a 720p-tall view.
+constexpr float MinGridPixels = 6.0F;
 
 void drawRectangle(render::IRenderer& renderer, const Vec2 position, const Vec2 size, const Color color) {
     const Vec3 a{position.x, position.y, 0.0F};
@@ -58,7 +70,12 @@ core::Mat4 meshModel(const RenderMesh& mesh, const float inflate = 1.0F) {
 
 } // namespace
 
-float snapToGrid(const float value) { return std::floor(value / GridSize) * GridSize; }
+float snapToGrid(const float value) { return snapToGrid(value, GridSize); }
+
+float snapToGrid(const float value, const float snapStep) {
+    const float step = snapStep > 0.0F ? snapStep : GridSize;
+    return std::floor(value / step) * step;
+}
 
 Vec3 meshPlacementPosition(const core::MeshShape shape, const Vec3 ground) {
     if (shape == core::MeshShape::Cube) {
@@ -68,14 +85,26 @@ Vec3 meshPlacementPosition(const core::MeshShape shape, const Vec3 ground) {
     return {snapToGrid(ground.x + GridSize * 0.5F), 0.0F, snapToGrid(ground.z + GridSize * 0.5F)};
 }
 
-Vec2 pointerToWorld2D(const ViewPointer pointer) {
-    return {CameraPosition.x + (std::clamp(pointer.x, -1.0F, 1.0F) + 1.0F) * 0.5F * WorldWidth,
-            CameraPosition.y + (std::clamp(pointer.y, -1.0F, 1.0F) + 1.0F) * 0.5F * WorldHeight};
+Vec2 viewSize2D(const float zoom, const float aspect) {
+    // The un-zoomed view frames the whole level rectangle; zoom divides it.
+    // `aspect` is the level aspect (WorldWidth / WorldHeight) and only scales
+    // the width so a non-level aspect still shows the full level height.
+    static_cast<void>(aspect);
+    const float clamped = std::clamp(zoom, MinZoom, MaxZoom);
+    return {WorldWidth / clamped, WorldHeight / clamped};
+}
+
+Vec2 pointerToWorld2D(const ViewPointer pointer, const Camera2D& camera, const float aspect) {
+    const Vec2 size = viewSize2D(camera.zoom, aspect);
+    return {camera.center.x + std::clamp(pointer.x, -1.0F, 1.0F) * 0.5F * size.x,
+            camera.center.y + std::clamp(pointer.y, -1.0F, 1.0F) * 0.5F * size.y};
 }
 
 EditorSession::EditorSession(std::unique_ptr<core::ILevelStore> store, std::unique_ptr<INetworkPlaySession> playSession)
     : store_(std::move(store)),
-      play_(std::move(playSession)) {}
+      play_(std::move(playSession)) {
+    camera2D_.center = defaultCameraCenter2D();
+}
 
 bool EditorSession::loadLevel() {
     try {
@@ -251,11 +280,13 @@ std::optional<std::size_t> EditorSession::pendingTile() const noexcept { return 
 
 GameObject* EditorSession::placeAt(const Vec2 worldPosition) {
     if (!pendingTile_ || !levelLoaded_ || editingLocked() || is3D()) { return nullptr; }
-    auto& placed = world().createSpriteObject(*pendingTile_, {snapToGrid(worldPosition.x), snapToGrid(worldPosition.y)},
-                                              store_->paths().spriteSheet());
+    auto& placed =
+        world().createSpriteObject(*pendingTile_, {snapToGrid(worldPosition.x, snapStep_), snapToGrid(worldPosition.y, snapStep_)},
+                                   store_->paths().spriteSheet());
     selected_ = placed.id;
     pendingTile_.reset();
-    status_ = "Placed object " + std::to_string(placed.id) + " on the 32-unit grid";
+    status_ = "Placed object " + std::to_string(placed.id) + " on the " + std::to_string(static_cast<int>(snapStep_)) +
+              "-unit grid";
     return &placed;
 }
 
@@ -317,7 +348,7 @@ void EditorSession::click(const ViewPointer pointer, const float aspect) {
     if (is3D()) {
         clickRay(pickRay(pointer, aspect));
     } else {
-        clickAt(pointerToWorld2D(pointer));
+        clickAt(pointerToWorld2D(pointer, camera2D_, aspect));
     }
 }
 
@@ -331,6 +362,56 @@ void EditorSession::zoomCamera(const float factor) {
     if (!std::isfinite(factor) || factor <= 0.0F) { return; }
     auto& camera = level_.activeScene().camera;
     camera.distance = std::clamp(camera.distance * factor, 100.0F, 4000.0F);
+}
+
+void EditorSession::zoomCamera2D(const float wheelDelta, const std::optional<ViewPointer> anchor) {
+    if (is3D() || !std::isfinite(wheelDelta) || wheelDelta == 0.0F) { return; }
+    const float newZoom = std::clamp(std::pow(ZoomStep, -wheelDelta) * camera2D_.zoom, MinZoom, MaxZoom);
+    if (newZoom == camera2D_.zoom) { return; }
+    if (anchor) {
+        // Keep the world point under the anchor pointer under the pointer: the
+        // same NDC point maps to a different world point after the zoom, so
+        // shift the center by that difference.
+        const Vec2 before = pointerToWorld2D(*anchor, camera2D_, ViewAspect);
+        camera2D_.zoom = newZoom;
+        const Vec2 after = pointerToWorld2D(*anchor, camera2D_, ViewAspect);
+        camera2D_.center.x += before.x - after.x;
+        camera2D_.center.y += before.y - after.y;
+    } else {
+        camera2D_.zoom = newZoom;
+    }
+}
+
+void EditorSession::panCamera2D(const float deltaX, const float deltaY) {
+    if (is3D() || !std::isfinite(deltaX) || !std::isfinite(deltaY)) { return; }
+    const Vec2 size = viewSize2D(camera2D_.zoom, ViewAspect);
+    // View-space x is right, y is up: dragging the view right moves the world left.
+    camera2D_.center.x -= deltaX / size.x * 2.0F;
+    camera2D_.center.y += deltaY / size.y * 2.0F;
+}
+
+void EditorSession::resetCamera2D() {
+    camera2D_ = {defaultCameraCenter2D(), 1.0F};
+    status_ = "Camera reset";
+}
+
+const Camera2D& EditorSession::camera2D() const noexcept { return camera2D_; }
+
+void EditorSession::setSnapStep(const float step) {
+    if (is3D() || step <= 0.0F || !std::isfinite(step)) { return; }
+    snapStep_ = step;
+    status_ = "Snap step set to " + std::to_string(static_cast<int>(step));
+}
+
+float EditorSession::snapStep() const noexcept { return snapStep_; }
+
+void EditorSession::cycleSnapStep(const int direction) {
+    // SnapSteps are ordered fine to coarse; positive `direction` goes coarser.
+    const auto current = std::find(SnapSteps.begin(), SnapSteps.end(), snapStep_);
+    const std::ptrdiff_t index = current == SnapSteps.end() ? 1 : current - SnapSteps.begin();
+    const std::ptrdiff_t next = std::clamp(index + direction, std::ptrdiff_t{0},
+                                            static_cast<std::ptrdiff_t>(SnapSteps.size() - 1));
+    setSnapStep(SnapSteps[static_cast<std::size_t>(next)]);
 }
 
 core::Movement* EditorSession::addMovementToSelected() {
@@ -482,7 +563,7 @@ std::vector<RenderSprite> EditorSession::renderSprites(const std::optional<Vec2>
 
     if (pendingTile_ && hoverWorld) {
         RenderSprite preview;
-        preview.position = {snapToGrid(hoverWorld->x), snapToGrid(hoverWorld->y)};
+        preview.position = {snapToGrid(hoverWorld->x, snapStep_), snapToGrid(hoverWorld->y, snapStep_)};
         preview.textureCoordinates = core::spriteCoordinatesForTile(*pendingTile_);
         preview.tint.a = 0.55F;
         preview.preview = true;
@@ -556,27 +637,35 @@ void EditorSession::render(render::IRenderer& renderer, const float aspect,
     if (is3D()) {
         render3D(renderer, aspect, hover);
     } else {
-        render2D(renderer, hover);
+        render2D(renderer, aspect, hover);
     }
 }
 
-void EditorSession::render2D(render::IRenderer& renderer, const std::optional<ViewPointer> hover) const {
+void EditorSession::render2D(render::IRenderer& renderer, const float aspect,
+                            const std::optional<ViewPointer> hover) const {
+    const Vec2 size = viewSize2D(camera2D_.zoom, aspect);
+    const float left = camera2D_.center.x - size.x * 0.5F;
+    const float bottom = camera2D_.center.y - size.y * 0.5F;
     render::SceneCamera camera;
-    camera.viewProjection = core::orthographic(CameraPosition.x, CameraPosition.x + WorldWidth, CameraPosition.y,
-                                               CameraPosition.y + WorldHeight, -1.0F, 1.0F);
+    camera.viewProjection = core::orthographic(left, left + size.x, bottom, bottom + size.y, -1.0F, 1.0F);
     renderer.beginScene(camera);
 
-    const float right = CameraPosition.x + WorldWidth;
-    const float top = CameraPosition.y + WorldHeight;
-    for (float x = std::floor(CameraPosition.x / GridSize) * GridSize; x <= right; x += GridSize) {
-        renderer.drawLine({{x, CameraPosition.y, 0.0F}, {x, top, 0.0F}, GridColor});
-    }
-    for (float y = std::floor(CameraPosition.y / GridSize) * GridSize; y <= top; y += GridSize) {
-        renderer.drawLine({{CameraPosition.x, y, 0.0F}, {right, y, 0.0F}, GridColor});
+    // Grid at the snap step, hidden when a cell would be too small to read.
+    const float screenHeightPixels = 720.0F;
+    const float cellPixels = snapStep_ / size.y * screenHeightPixels;
+    if (cellPixels >= MinGridPixels) {
+        const float right = left + size.x;
+        const float top = bottom + size.y;
+        for (float x = std::floor(left / snapStep_) * snapStep_; x <= right; x += snapStep_) {
+            renderer.drawLine({{x, bottom, 0.0F}, {x, top, 0.0F}, GridColor});
+        }
+        for (float y = std::floor(bottom / snapStep_) * snapStep_; y <= top; y += snapStep_) {
+            renderer.drawLine({{left, y, 0.0F}, {right, y, 0.0F}, GridColor});
+        }
     }
 
     const bool running = play_.running();
-    const auto hoverWorld = hover ? std::optional<Vec2>{pointerToWorld2D(*hover)} : std::nullopt;
+    const auto hoverWorld = hover ? std::optional<Vec2>{pointerToWorld2D(*hover, camera2D_, aspect)} : std::nullopt;
     for (const auto& sprite : renderSprites(hoverWorld)) {
         renderer.drawSprite({Vec3{sprite.position}, sprite.size, sprite.textureCoordinates, sprite.tint});
         if (sprite.selected) {
@@ -587,9 +676,9 @@ void EditorSession::render2D(render::IRenderer& renderer, const std::optional<Vi
     }
 
     for (const auto& player : renderPlayers()) {
-        const Vec2 size{player.size, player.size};
-        renderer.drawSprite({Vec3{player.position.xy()}, size, player.textureCoordinates, player.tint});
-        if (player.local) { drawRectangle(renderer, player.position.xy(), size, LocalPlayerColor); }
+        const Vec2 playerSize{player.size, player.size};
+        renderer.drawSprite({Vec3{player.position.xy()}, playerSize, player.textureCoordinates, player.tint});
+        if (player.local) { drawRectangle(renderer, player.position.xy(), playerSize, LocalPlayerColor); }
     }
     renderer.endScene();
 }

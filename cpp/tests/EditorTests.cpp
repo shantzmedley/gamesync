@@ -32,6 +32,10 @@ void require(const bool condition, const char* expression, const int line) {
 
 #define REQUIRE(expr) require(static_cast<bool>(expr), #expr, __LINE__)
 
+constexpr float Aspect = 16.0F / 9.0F;
+
+bool near(const float a, const float b, const float tolerance = 0.01F) { return std::abs(a - b) <= tolerance; }
+
 struct Fixture {
     std::shared_ptr<FakeNetwork> network = std::make_shared<FakeNetwork>();
     core::MemoryLevelStore* store = nullptr;
@@ -110,6 +114,81 @@ void testSnapToGrid() {
     REQUIRE(snapToGrid(0.0F) == 0.0F);
     REQUIRE(std::fmod(snapToGrid(47.0F), GridSize) == 0.0F);
     REQUIRE(std::fmod(snapToGrid(-47.0F), GridSize) == 0.0F);
+    // A custom step snaps to multiples of that step.
+    REQUIRE(snapToGrid(47.0F, 16.0F) == 32.0F);
+    REQUIRE(snapToGrid(40.0F, 64.0F) == 0.0F);
+}
+
+void test2DCamera() {
+    Fixture fixture;
+    auto session = fixture.makeSession();
+    const Camera2D initial = session->camera2D();
+    REQUIRE(near(initial.zoom, 1.0F));
+    // The default camera centers the level rectangle.
+    const core::Vec2 levelCenter{CameraPosition.x + WorldWidth * 0.5F, CameraPosition.y + WorldHeight * 0.5F};
+    REQUIRE(near(session->camera2D().center.x, levelCenter.x));
+    REQUIRE(near(session->camera2D().center.y, levelCenter.y));
+
+    // The pointer maps onto the corners of the framed level.
+    const auto bottomLeft = pointerToWorld2D({-1.0F, -1.0F}, session->camera2D(), Aspect);
+    REQUIRE(near(bottomLeft.x, CameraPosition.x, 0.001F));
+    REQUIRE(near(bottomLeft.y, CameraPosition.y, 0.001F));
+
+    // Wheel zoom multiplies the zoom, clamped to [0.25, 8].
+    session->zoomCamera2D(1.0F, ViewPointer{0.5F, -0.5F});
+    REQUIRE(near(session->camera2D().zoom, 1.0F / 1.1F, 0.001F));
+    session->zoomCamera2D(-100.0F, std::nullopt);
+    REQUIRE(near(session->camera2D().zoom, 8.0F, 0.001F));
+    session->zoomCamera2D(100.0F, std::nullopt);
+    REQUIRE(near(session->camera2D().zoom, 0.25F, 0.001F));
+
+    // Anchored zoom keeps the world point under the anchor fixed.
+    session->resetCamera2D();
+    const ViewPointer anchor{0.5F, 0.5F};
+    const auto underAnchor = pointerToWorld2D(anchor, session->camera2D(), Aspect);
+    session->zoomCamera2D(1.0F, anchor);
+    const auto stillUnderAnchor = pointerToWorld2D(anchor, session->camera2D(), Aspect);
+    REQUIRE(near(stillUnderAnchor.x, underAnchor.x, 0.01F));
+    REQUIRE(near(stillUnderAnchor.y, underAnchor.y, 0.01F));
+
+    // Pan moves the camera center.
+    session->panCamera2D(100.0F, 50.0F);
+    REQUIRE(!near(session->camera2D().center.x, levelCenter.x, 0.01F));
+
+    session->resetCamera2D();
+    REQUIRE(near(session->camera2D().center.x, levelCenter.x, 0.01F));
+    REQUIRE(near(session->camera2D().zoom, 1.0F));
+
+    // Snap step cycles through 16, 32, 64.
+    REQUIRE(near(session->snapStep(), GridSize));
+    session->cycleSnapStep(1);
+    REQUIRE(near(session->snapStep(), 64.0F));
+    session->cycleSnapStep(1);
+    REQUIRE(near(session->snapStep(), 64.0F));
+    session->cycleSnapStep(-1);
+    session->cycleSnapStep(-1);
+    REQUIRE(near(session->snapStep(), 16.0F));
+    session->cycleSnapStep(-1);
+    REQUIRE(near(session->snapStep(), 16.0F));
+    session->setSnapStep(32.0F);
+
+    // Placement snaps to the configured step.
+    session->setSnapStep(64.0F);
+    session->beginPlacement(2);
+    session->clickAt(pointerToWorld2D({-0.5F, -0.5F}, session->camera2D(), Aspect));
+    const auto* placed = session->selectedObject();
+    REQUIRE(placed != nullptr);
+    REQUIRE(std::fmod(placed->transform.position.x, 64.0F) == 0.0F);
+    REQUIRE(std::fmod(placed->transform.position.y, 64.0F) == 0.0F);
+
+    // The view scales the whole level rectangle by 1 / zoom: zooming in (a
+    // negative wheel notch) shrinks the visible world.
+    session->zoomCamera2D(-1.0F, std::nullopt);
+    const core::Vec2 size = viewSize2D(session->camera2D().zoom, Aspect);
+    REQUIRE(size.x < WorldWidth);
+    REQUIRE(size.y < WorldHeight);
+    REQUIRE(near(size.x, WorldWidth / session->camera2D().zoom, 0.001F));
+    REQUIRE(near(size.y, WorldHeight / session->camera2D().zoom, 0.001F));
 }
 
 void testPlayLifecycleAndEditingLock() {
@@ -227,10 +306,6 @@ void testScenariosWithFakeNetwork() {
     if (!twoPlayer.passed) { std::cerr << twoPlayer.message << '\n'; }
 }
 
-constexpr float Aspect = 16.0F / 9.0F;
-
-bool near(const float a, const float b, const float tolerance = 0.01F) { return std::abs(a - b) <= tolerance; }
-
 void testScenesAnd3DEditing() {
     Fixture fixture;
     auto session = fixture.makeSession();
@@ -327,15 +402,17 @@ void testSceneRendering() {
     REQUIRE(recorder.commands[recorder.commands.size() - 2] == Command::Line);
     const auto gridLines = recorder.lines.size() - 4;
     REQUIRE(gridLines > 20);
-    const auto bottomLeft =
-        core::transformPoint(recorder.cameras.front().viewProjection, {CameraPosition.x, CameraPosition.y, 0.0F});
-    REQUIRE(near(bottomLeft.x, -1.0F) && near(bottomLeft.y, -1.0F));
-    const auto topRight = core::transformPoint(recorder.cameras.front().viewProjection,
-                                               {CameraPosition.x + WorldWidth, CameraPosition.y + WorldHeight, 0.0F});
-    REQUIRE(near(topRight.x, 1.0F) && near(topRight.y, 1.0F));
+    const auto& view = recorder.cameras.front().viewProjection;
+    // The default 2D camera still frames the whole level: the world corners sit
+    // at the NDC corners.
+    const auto bottomLeft2 = core::transformPoint(view, {CameraPosition.x, CameraPosition.y, 0.0F});
+    REQUIRE(near(bottomLeft2.x, -1.0F) && near(bottomLeft2.y, -1.0F));
+    const auto topRight2 = core::transformPoint(view,
+                                                {CameraPosition.x + WorldWidth, CameraPosition.y + WorldHeight, 0.0F});
+    REQUIRE(near(topRight2.x, 1.0F) && near(topRight2.y, 1.0F));
 
     // The pointer maps back to the same world the camera shows.
-    const auto pointed = pointerToWorld2D({-1.0F, 1.0F});
+    const auto pointed = pointerToWorld2D({-1.0F, 1.0F}, session->camera2D(), Aspect);
     REQUIRE(pointed.x == CameraPosition.x && pointed.y == CameraPosition.y + WorldHeight);
 
     session->beginPlacement(1);
@@ -497,6 +574,7 @@ int main() {
     testPlaceSelectAndSave();
     testDeleteSelected();
     testSnapToGrid();
+    test2DCamera();
     testPlayLifecycleAndEditingLock();
     testHostAndJoinThroughFakeNetwork();
     testStartFailures();
