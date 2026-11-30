@@ -212,7 +212,8 @@ struct EditorApp::Impl {
         const ImGuiWindowFlags flags = ImGuiWindowFlags_MenuBar | ImGuiWindowFlags_NoDocking |
                                        ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
                                        ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                                       ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus;
+                                       ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus |
+                                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(viewport->WorkPos);
         ImGui::SetNextWindowSize(viewport->WorkSize);
@@ -300,25 +301,32 @@ struct EditorApp::Impl {
 
         std::snprintf(buffer, sizeof(buffer), "%s | %zu objects", session->status().c_str(),
                       session->world().objects().size());
+        ImGui::SameLine();
         ui::statusPill(MARIO_ICON_OBJECT, buffer, ui::ThemeColors::Text);
 
         const std::size_t players = session->renderPlayers().size();
         std::snprintf(buffer, sizeof(buffer), "%s | players:%zu",
                       playState.role == PlaySessionRole::Host ? "Host" : "Client", players);
+        ImGui::SameLine();
         ui::statusPill(MARIO_ICON_NETWORK, buffer, ui::ThemeColors::Text);
 
         if (playState.port != 0) {
             std::snprintf(buffer, sizeof(buffer), "%s:%u", playState.endpoint.c_str(),
                           static_cast<unsigned int>(playState.port));
+            ImGui::SameLine();
             ui::statusPill(MARIO_ICON_GLOBE, buffer, ui::ThemeColors::Text);
         }
 
         std::snprintf(buffer, sizeof(buffer), "%s | connected:%s assigned:%s | tick:%llu", playState.status.c_str(),
                       playState.connected ? "yes" : "no", playState.assigned ? "yes" : "no",
                       static_cast<unsigned long long>(playState.tick));
+        ImGui::SameLine();
         ui::statusPill(MARIO_ICON_GAUGE, buffer, ui::ThemeColors::Text);
 
-        if (!playState.latestError.empty()) { ui::statusPillError(MARIO_ICON_ERROR, playState.latestError.c_str()); }
+        if (!playState.latestError.empty()) {
+            ImGui::SameLine();
+            ui::statusPillError(MARIO_ICON_ERROR, playState.latestError.c_str());
+        }
 
         ImGui::PopStyleColor();
         ImGui::PopFont();
