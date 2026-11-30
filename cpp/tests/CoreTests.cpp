@@ -17,8 +17,8 @@
 
 namespace {
 
-using mario::core::LevelFormatError;
 using mario::core::LevelFileOperations;
+using mario::core::LevelFormatError;
 using mario::core::LevelIO;
 using mario::core::ProjectPaths;
 using mario::core::UnknownComponent;
@@ -28,26 +28,20 @@ using Json = nlohmann::json;
 std::filesystem::path uniqueTestPath(const std::string& stem) {
     static std::atomic<std::uint64_t> counter{0};
     return std::filesystem::current_path() /
-        (stem + "_" +
-         std::to_string(
-             std::chrono::high_resolution_clock::now().time_since_epoch().count()) +
-         "_" + std::to_string(counter.fetch_add(1, std::memory_order_relaxed)));
+           (stem + "_" + std::to_string(std::chrono::high_resolution_clock::now().time_since_epoch().count()) + "_" +
+            std::to_string(counter.fetch_add(1, std::memory_order_relaxed)));
 }
 
 void require(const bool condition, const std::string& message) {
-    if (!condition) {
-        throw std::runtime_error(message);
-    }
+    if (!condition) { throw std::runtime_error(message); }
 }
 
-template <typename Function>
-void requireFormatError(Function&& function, const std::string& expectedText) {
+template <typename Function> void requireFormatError(Function&& function, const std::string& expectedText) {
     try {
         function();
     } catch (const LevelFormatError& error) {
-        require(
-            std::string(error.what()).find(expectedText) != std::string::npos,
-            "Format error did not mention '" + expectedText + "': " + error.what());
+        require(std::string(error.what()).find(expectedText) != std::string::npos,
+                "Format error did not mention '" + expectedText + "': " + error.what());
         return;
     }
     throw std::runtime_error("Expected LevelFormatError containing: " + expectedText);
@@ -98,39 +92,27 @@ void testCheckedInLevel(const ProjectPaths& paths) {
     ])";
     const auto world = LevelIO::loadString(legacyLevel, paths, "legacy-fixture");
     require(world.objects().front().id == 1, "First object ID was not preserved");
-    require(
-        world.nextObjectId() == 6,
-        "Next object ID must follow the maximum loaded ID");
+    require(world.nextObjectId() == 6, "Next object ID must follow the maximum loaded ID");
 
     const auto* firstRenderer = world.objects().front().spriteRenderer();
     require(firstRenderer != nullptr, "First object must have a SpriteRenderer");
     require(firstRenderer->id == 2, "Component ID was not preserved");
-    require(
-        firstRenderer->sprite.texture.resolvedPath == paths.spriteSheet(),
-        "Legacy absolute spritesheet path did not resolve to repository fallback");
-    require(
-        firstRenderer->sprite.texture.assetId == "spritesheet",
-        "Legacy spritesheet did not acquire portable asset ID");
-    require(
-        paths.resolveTexture("", R"(Z:\another-machine\spritesheet.png)") ==
-            paths.spriteSheet(),
-        "Foreign Windows path did not use the cross-platform spritesheet fallback");
+    require(firstRenderer->sprite.texture.resolvedPath == paths.spriteSheet(),
+            "Legacy absolute spritesheet path did not resolve to repository fallback");
+    require(firstRenderer->sprite.texture.assetId == "spritesheet",
+            "Legacy spritesheet did not acquire portable asset ID");
+    require(paths.resolveTexture("", R"(Z:\another-machine\spritesheet.png)") == paths.spriteSheet(),
+            "Foreign Windows path did not use the cross-platform spritesheet fallback");
 }
 
 void testMalformedInput(const ProjectPaths& paths) {
+    requireFormatError([&] { static_cast<void>(LevelIO::loadString("{", paths, "invalid-json")); }, "JSON");
     requireFormatError(
-        [&] { static_cast<void>(LevelIO::loadString("{", paths, "invalid-json")); },
-        "JSON");
-    requireFormatError(
-        [&] {
-            static_cast<void>(LevelIO::loadString(
-                R"([{"UniqueId":1,"name":"broken"}])", paths, "missing-fields"));
-        },
+        [&] { static_cast<void>(LevelIO::loadString(R"([{"UniqueId":1,"name":"broken"}])", paths, "missing-fields")); },
         "zIndex");
     requireFormatError(
         [&] {
-            static_cast<void>(LevelIO::loadString(
-                R"({"schemaVersion":99,"objects":[]})", paths, "future-version"));
+            static_cast<void>(LevelIO::loadString(R"({"schemaVersion":99,"objects":[]})", paths, "future-version"));
         },
         "unsupported version");
 }
@@ -165,23 +147,19 @@ void testUnknownComponentPreservation(const ProjectPaths& paths) {
 
     const auto saved = Json::parse(LevelIO::saveString(world, paths));
     const auto& payload = saved["objects"][0]["components"][0];
-    require(
-        payload["properties"]["nested"]["message"] == "preserve me",
-        "Unknown component nested payload was changed");
+    require(payload["properties"]["nested"]["message"] == "preserve me",
+            "Unknown component nested payload was changed");
     require(payload["vendorMetadata"] == true, "Unknown component metadata was lost");
 
     const auto reloaded = LevelIO::loadString(saved.dump(), paths, "unknown-reload");
-    const auto* reloadedUnknown =
-        std::get_if<UnknownComponent>(&reloaded.objects()[0].components[0]);
+    const auto* reloadedUnknown = std::get_if<UnknownComponent>(&reloaded.objects()[0].components[0]);
     require(reloadedUnknown != nullptr && reloadedUnknown->payload == payload,
-        "Unknown component changed after save/reload");
+            "Unknown component changed after save/reload");
 }
 
 void testRoundTrip(const ProjectPaths& paths) {
     auto original = checkedInWorld(paths);
-    if (original.objects().empty()) {
-        original.createSpriteObject(0, {}, paths.spriteSheet());
-    }
+    if (original.objects().empty()) { original.createSpriteObject(0, {}, paths.spriteSheet()); }
     const auto outputPath = uniqueTestPath("mario_core_roundtrip_level.json");
     struct Cleanup {
         std::filesystem::path path;
@@ -193,58 +171,38 @@ void testRoundTrip(const ProjectPaths& paths) {
 
     LevelIO::saveFile(outputPath, original, paths);
     const auto roundTrip = LevelIO::loadFile(outputPath, paths);
-    require(roundTrip.objects().size() == original.objects().size(),
-        "Round-trip object count changed");
+    require(roundTrip.objects().size() == original.objects().size(), "Round-trip object count changed");
     for (std::size_t index = 0; index < original.objects().size(); ++index) {
         const auto& before = original.objects()[index];
         const auto& after = roundTrip.objects()[index];
         require(after.id == before.id, "Round-trip object ID changed");
-        require(after.components.size() == before.components.size(),
-            "Round-trip component count changed");
-        require(
-            after.spriteRenderer()->id == before.spriteRenderer()->id,
-            "Round-trip component ID changed");
-        require(
-            after.spriteRenderer()->sprite.texture.resolvedPath == paths.spriteSheet(),
-            "Round-trip portable asset path did not resolve");
+        require(after.components.size() == before.components.size(), "Round-trip component count changed");
+        require(after.spriteRenderer()->id == before.spriteRenderer()->id, "Round-trip component ID changed");
+        require(after.spriteRenderer()->sprite.texture.resolvedPath == paths.spriteSheet(),
+                "Round-trip portable asset path did not resolve");
     }
 
     const auto text = LevelIO::saveString(original, paths);
-    require(text.find("\"schemaVersion\": 1") != std::string::npos,
-        "New writes must include schema version");
-    require(
-        text.find("C:\\\\Users\\\\Shant") == std::string::npos,
-        "New writes must not retain legacy absolute texture paths");
-    require(
-        text.find("assets/images/spritesheet.png") != std::string::npos,
-        "New writes must contain portable asset path");
+    require(text.find("\"schemaVersion\": 1") != std::string::npos, "New writes must include schema version");
+    require(text.find("C:\\\\Users\\\\Shant") == std::string::npos,
+            "New writes must not retain legacy absolute texture paths");
+    require(text.find("assets/images/spritesheet.png") != std::string::npos,
+            "New writes must contain portable asset path");
 }
 
 class ForcedFailureOperations final : public LevelFileOperations {
 public:
-    enum class Stage {
-        Write,
-        Replace
-    };
+    enum class Stage { Write, Replace };
 
-    ForcedFailureOperations(
-        const Stage failureStage,
-        std::filesystem::path temporaryFile)
+    ForcedFailureOperations(const Stage failureStage, std::filesystem::path temporaryFile)
         : failureStage_(failureStage),
           temporaryFile_(std::move(temporaryFile)) {}
 
-    std::filesystem::path temporaryPathFor(
-        const std::filesystem::path&) override {
-        return temporaryFile_;
-    }
+    std::filesystem::path temporaryPathFor(const std::filesystem::path&) override { return temporaryFile_; }
 
-    void writeDurably(
-        const std::filesystem::path& temporaryFile,
-        const std::string_view contents) override {
+    void writeDurably(const std::filesystem::path& temporaryFile, const std::string_view contents) override {
         std::ofstream output(temporaryFile, std::ios::binary | std::ios::trunc);
-        if (!output) {
-            throw std::runtime_error("Test could not create injected temporary file");
-        }
+        if (!output) { throw std::runtime_error("Test could not create injected temporary file"); }
         if (failureStage_ == Stage::Write) {
             output << "partial";
             output.close();
@@ -253,19 +211,14 @@ public:
         output.write(contents.data(), static_cast<std::streamsize>(contents.size()));
         output.flush();
         output.close();
-        if (!output) {
-            throw std::runtime_error("Test temporary write failed unexpectedly");
-        }
+        if (!output) { throw std::runtime_error("Test temporary write failed unexpectedly"); }
     }
 
-    void replace(
-        const std::filesystem::path&,
-        const std::filesystem::path&) override {
+    void replace(const std::filesystem::path&, const std::filesystem::path&) override {
         throw std::runtime_error("Injected atomic-replace failure");
     }
 
-    void removeTemporary(
-        const std::filesystem::path& temporaryFile) noexcept override {
+    void removeTemporary(const std::filesystem::path& temporaryFile) noexcept override {
         std::error_code error;
         std::filesystem::remove(temporaryFile, error);
     }
@@ -277,13 +230,8 @@ private:
 
 std::string readTextFile(const std::filesystem::path& file) {
     std::ifstream input(file, std::ios::binary);
-    if (!input) {
-        throw std::runtime_error("Unable to read test file: " + file.string());
-    }
-    return {
-        std::istreambuf_iterator<char>(input),
-        std::istreambuf_iterator<char>()
-    };
+    if (!input) { throw std::runtime_error("Unable to read test file: " + file.string()); }
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
 void testAtomicSave(const ProjectPaths& paths) {
@@ -308,43 +256,26 @@ void testAtomicSave(const ProjectPaths& paths) {
     }
 
     LevelIO::saveFile(destination, world, paths);
-    require(
-        LevelIO::loadFile(destination, paths).objects().size() ==
-            world.objects().size(),
-        "Atomic save did not replace the existing destination");
-    require(
-        readTextFile(destination) != priorValid,
-        "Atomic save left the prior destination unchanged");
+    require(LevelIO::loadFile(destination, paths).objects().size() == world.objects().size(),
+            "Atomic save did not replace the existing destination");
+    require(readTextFile(destination) != priorValid, "Atomic save left the prior destination unchanged");
 
     const auto preserved = readTextFile(destination);
-    for (const auto stage : {
-             ForcedFailureOperations::Stage::Write,
-             ForcedFailureOperations::Stage::Replace}) {
-        const auto temporary = testDirectory /
-            (stage == ForcedFailureOperations::Stage::Write
-                ? "forced-write.tmp"
-                : "forced-replace.tmp");
+    for (const auto stage : {ForcedFailureOperations::Stage::Write, ForcedFailureOperations::Stage::Replace}) {
+        const auto temporary = testDirectory / (stage == ForcedFailureOperations::Stage::Write ? "forced-write.tmp"
+                                                                                               : "forced-replace.tmp");
         ForcedFailureOperations operations{stage, temporary};
         bool failed = false;
         try {
-            LevelIO::saveFileWithOperations(
-                destination,
-                world,
-                paths,
-                operations);
+            LevelIO::saveFileWithOperations(destination, world, paths, operations);
         } catch (const std::runtime_error& error) {
             failed = true;
-            require(
-                std::string(error.what()).find("Injected") != std::string::npos,
-                "Atomic-save test caught an unexpected error");
+            require(std::string(error.what()).find("Injected") != std::string::npos,
+                    "Atomic-save test caught an unexpected error");
         }
         require(failed, "Injected atomic-save failure did not fail");
-        require(
-            readTextFile(destination) == preserved,
-            "Pre-replace failure corrupted the prior valid destination");
-        require(
-            !std::filesystem::exists(temporary),
-            "Failed save left its specific temporary file behind");
+        require(readTextFile(destination) == preserved, "Pre-replace failure corrupted the prior valid destination");
+        require(!std::filesystem::exists(temporary), "Failed save left its specific temporary file behind");
     }
 }
 
@@ -357,12 +288,10 @@ void testMovementAndPlayerTile(const ProjectPaths& paths) {
     movement.distance = 100.0F;
     movement.speed = 50.0F;
     require(&world.addMovement(*world.find(objectId)) == world.find(objectId)->movement(),
-        "addMovement must not duplicate the component");
+            "addMovement must not duplicate the component");
     world.setPlayerTile(7);
 
-    const auto offsetAt = [&movement](const double seconds) {
-        return mario::core::movementOffset(movement, seconds);
-    };
+    const auto offsetAt = [&movement](const double seconds) { return mario::core::movementOffset(movement, seconds); };
     require(offsetAt(0.0).y == 0.0F, "Movement must start at the authored position");
     require(std::abs(offsetAt(1.0).y - 50.0F) < 0.01F, "Movement must advance at speed");
     require(std::abs(offsetAt(2.0).y - 100.0F) < 0.01F, "Movement must reach distance");
@@ -374,13 +303,10 @@ void testMovementAndPlayerTile(const ProjectPaths& paths) {
     require(reloaded.playerTile() == 7, "Player tile did not round-trip");
     const auto* reloadedMovement = reloaded.objects().front().movement();
     require(reloadedMovement != nullptr, "Movement component did not round-trip");
-    require(
-        reloadedMovement->pattern == mario::core::MovementPattern::Vertical &&
-            reloadedMovement->distance == 100.0F &&
-            reloadedMovement->speed == 50.0F,
-        "Movement properties changed after round-trip");
-    require(reloaded.nextComponentId() == world.nextComponentId(),
-        "Movement component ID was not tracked");
+    require(reloadedMovement->pattern == mario::core::MovementPattern::Vertical &&
+                reloadedMovement->distance == 100.0F && reloadedMovement->speed == 50.0F,
+            "Movement properties changed after round-trip");
+    require(reloaded.nextComponentId() == world.nextComponentId(), "Movement component ID was not tracked");
 
     require(world.removeMovement(*world.find(objectId)), "removeMovement failed");
     require(world.find(objectId)->movement() == nullptr, "Movement was not removed");
@@ -391,15 +317,12 @@ void testMovementAndPlayerTile(const ProjectPaths& paths) {
                 "transform":{"position":{"x":0,"y":0},"scale":{"x":32,"y":32}},
                 "components":[{"type":"mario.components.Movement",
                 "properties":{"UniqueId":2,"pattern":"diagonal","distance":1,"speed":1}}]}]})",
-                paths,
-                "bad-movement"));
+                paths, "bad-movement"));
         },
         "pattern");
 }
 
-bool near(const float a, const float b, const float tolerance = 0.01F) {
-    return std::abs(a - b) <= tolerance;
-}
+bool near(const float a, const float b, const float tolerance = 0.01F) { return std::abs(a - b) <= tolerance; }
 
 void testScenesAndMeshes(const ProjectPaths& paths) {
     using mario::core::Level;
@@ -425,74 +348,65 @@ void testScenesAndMeshes(const ProjectPaths& paths) {
 
     const auto text = LevelIO::saveLevelString(level, paths);
     require(text.find("\"schemaVersion\": 2") != std::string::npos,
-        "Multi-scene levels must be written as schema version 2");
+            "Multi-scene levels must be written as schema version 2");
     const auto reloaded = LevelIO::loadLevelString(text, paths, "scene-roundtrip");
     require(reloaded.scenes().size() == 2, "Scene count changed after round-trip");
     require(reloaded.activeSceneId() == arenaId, "Active scene changed after round-trip");
     const auto& reloadedArena = reloaded.activeScene();
     require(reloadedArena.kind == SceneKind::ThreeD && reloadedArena.name == "Arena",
-        "Scene kind or name changed after round-trip");
+            "Scene kind or name changed after round-trip");
     require(reloadedArena.camera.distance == 900.0F, "Scene camera did not round-trip");
     require(reloadedArena.world.objects().size() == 2, "3D objects did not round-trip");
     const auto& cube = reloadedArena.world.objects().front();
-    require(cube.meshRenderer() != nullptr &&
-            cube.meshRenderer()->shape == MeshShape::Cube,
-        "Mesh component did not round-trip");
+    require(cube.meshRenderer() != nullptr && cube.meshRenderer()->shape == MeshShape::Cube,
+            "Mesh component did not round-trip");
     require(cube.transform.position.z == 48.0F, "3D position did not round-trip");
     require(reloadedArena.world.objects().back().meshRenderer()->shape == MeshShape::Plane,
-        "Plane shape did not round-trip");
+            "Plane shape did not round-trip");
     const auto* reloadedMain = reloaded.find(mainId);
     require(reloadedMain != nullptr && reloadedMain->world.playerTile() == 4,
-        "Per-scene player tile did not round-trip");
-    require(reloadedMain->world.objects().front().transform.position.y == 64.0F,
-        "2D position did not round-trip");
-    require(LevelIO::saveLevelString(reloaded, paths) == text,
-        "Saving a reloaded level changed its contents");
+            "Per-scene player tile did not round-trip");
+    require(reloadedMain->world.objects().front().transform.position.y == 64.0F, "2D position did not round-trip");
+    require(LevelIO::saveLevelString(reloaded, paths) == text, "Saving a reloaded level changed its contents");
 
     // Objects in different scenes are independent, so IDs may repeat.
-    require(reloadedMain->world.objects().front().id == cube.id,
-        "Each scene must number its own objects");
+    require(reloadedMain->world.objects().front().id == cube.id, "Each scene must number its own objects");
 
-    const auto migrated = LevelIO::loadLevelString(
-        R"({"schemaVersion":1,"playerTile":3,"objects":[]})", paths, "v1");
-    require(migrated.scenes().size() == 1 &&
-            migrated.activeScene().kind == SceneKind::TwoD &&
-            migrated.activeScene().world.playerTile() == 3,
-        "A version 1 file must load as one 2D scene");
+    const auto migrated = LevelIO::loadLevelString(R"({"schemaVersion":1,"playerTile":3,"objects":[]})", paths, "v1");
+    require(migrated.scenes().size() == 1 && migrated.activeScene().kind == SceneKind::TwoD &&
+                migrated.activeScene().world.playerTile() == 3,
+            "A version 1 file must load as one 2D scene");
     require(LevelIO::loadLevelString("[]", paths, "legacy").scenes().size() == 1,
-        "A legacy array file must load as one scene");
+            "A legacy array file must load as one scene");
 
     auto removable = reloaded;
     require(removable.removeScene(arenaId), "Removing the active scene failed");
     require(removable.activeSceneId() == mainId, "Removal did not activate another scene");
 
+    requireFormatError([&] { static_cast<void>(LevelIO::loadString(text, paths, "world-v2")); }, "unsupported version");
     requireFormatError(
-        [&] { static_cast<void>(LevelIO::loadString(text, paths, "world-v2")); },
+        [&] { static_cast<void>(LevelIO::loadLevelString(R"({"schemaVersion":3,"scenes":[]})", paths, "future")); },
         "unsupported version");
     requireFormatError(
         [&] {
-            static_cast<void>(LevelIO::loadLevelString(
-                R"({"schemaVersion":3,"scenes":[]})", paths, "future"));
-        },
-        "unsupported version");
-    requireFormatError(
-        [&] {
-            static_cast<void>(LevelIO::loadLevelString(
-                R"({"schemaVersion":2,"activeScene":1,"scenes":[]})", paths, "empty"));
+            static_cast<void>(
+                LevelIO::loadLevelString(R"({"schemaVersion":2,"activeScene":1,"scenes":[]})", paths, "empty"));
         },
         "scenes");
     requireFormatError(
         [&] {
             static_cast<void>(LevelIO::loadLevelString(
                 R"({"schemaVersion":2,"activeScene":7,"scenes":[
-                {"id":1,"name":"a","kind":"2d","objects":[]}]})", paths, "active"));
+                {"id":1,"name":"a","kind":"2d","objects":[]}]})",
+                paths, "active"));
         },
         "activeScene");
     requireFormatError(
         [&] {
             static_cast<void>(LevelIO::loadLevelString(
                 R"({"schemaVersion":2,"activeScene":1,"scenes":[
-                {"id":1,"name":"a","kind":"4d","objects":[]}]})", paths, "kind"));
+                {"id":1,"name":"a","kind":"4d","objects":[]}]})",
+                paths, "kind"));
         },
         "kind");
     requireFormatError(
@@ -500,7 +414,8 @@ void testScenesAndMeshes(const ProjectPaths& paths) {
             static_cast<void>(LevelIO::loadLevelString(
                 R"({"schemaVersion":2,"activeScene":1,"scenes":[
                 {"id":1,"name":"a","kind":"2d","objects":[]},
-                {"id":1,"name":"b","kind":"3d","objects":[]}]})", paths, "duplicate"));
+                {"id":1,"name":"b","kind":"3d","objects":[]}]})",
+                paths, "duplicate"));
         },
         "duplicate scene ID");
 }
@@ -511,23 +426,21 @@ void testMath3D() {
     const auto ortho = orthographic(0.0F, 10.0F, 0.0F, 20.0F, -1.0F, 1.0F);
     const auto center = transformPoint(ortho, {5.0F, 10.0F, 0.0F});
     require(near(center.x, 0.0F) && near(center.y, 0.0F) && near(center.z, 0.5F),
-        "Orthographic projection did not center the view");
+            "Orthographic projection did not center the view");
     const auto corner = transformPoint(ortho, {10.0F, 20.0F, 0.0F});
-    require(near(corner.x, 1.0F) && near(corner.y, 1.0F),
-        "Orthographic projection did not map the top-right corner");
+    require(near(corner.x, 1.0F) && near(corner.y, 1.0F), "Orthographic projection did not map the top-right corner");
 
-    const auto placed = transformPoint(
-        composeTransform({10.0F, 0.0F, 0.0F}, {0.0F, 90.0F, 0.0F}, {2.0F, 2.0F, 2.0F}),
-        {1.0F, 0.0F, 0.0F});
+    const auto placed = transformPoint(composeTransform({10.0F, 0.0F, 0.0F}, {0.0F, 90.0F, 0.0F}, {2.0F, 2.0F, 2.0F}),
+                                       {1.0F, 0.0F, 0.0F});
     require(near(placed.x, 10.0F) && near(placed.y, 0.0F) && near(placed.z, -2.0F),
-        "composeTransform must scale, then rotate, then translate");
+            "composeTransform must scale, then rotate, then translate");
 
     const OrbitCamera camera;
     const float aspect = 16.0F / 9.0F;
     const auto viewProjection = orbitViewProjection(camera, aspect);
     const auto target = transformPoint(viewProjection, camera.target);
     require(near(target.x, 0.0F) && near(target.y, 0.0F) && target.z > 0.0F && target.z < 1.0F,
-        "The orbit camera must look at its target");
+            "The orbit camera must look at its target");
     require(orbitCameraFrame(camera).eye.y > 0.0F, "The orbit camera must sit above the ground");
 
     // Projecting a ground point and picking through the result must agree.
@@ -537,16 +450,15 @@ void testMath3D() {
     const auto distance = intersectGround(ray);
     require(distance.has_value(), "A ray toward the ground must hit it");
     const auto hit = ray.at(*distance);
-    require(near(hit.x, ground.x, 0.5F) && near(hit.z, ground.z, 0.5F),
-        "Picking did not invert the camera projection");
+    require(near(hit.x, ground.x, 0.5F) && near(hit.z, ground.z, 0.5F), "Picking did not invert the camera projection");
     require(!intersectGround({{0.0F, 10.0F, 0.0F}, {0.0F, 1.0F, 0.0F}}).has_value(),
-        "A ray pointing up must miss the ground");
+            "A ray pointing up must miss the ground");
 
     const Ray down{{0.0F, 100.0F, 0.0F}, {0.0F, -1.0F, 0.0F}};
     const auto boxHit = intersectBox(down, {-1.0F, -1.0F, -1.0F}, {1.0F, 1.0F, 1.0F});
     require(boxHit.has_value() && near(*boxHit, 99.0F), "Ray-box intersection distance is wrong");
     require(!intersectBox(down, {5.0F, -1.0F, -1.0F}, {7.0F, 1.0F, 1.0F}).has_value(),
-        "A ray beside a box must miss it");
+            "A ray beside a box must miss it");
 }
 
 } // namespace

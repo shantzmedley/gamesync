@@ -16,10 +16,8 @@ namespace mario::editor {
 // flush(). The target is shown in the UI through targetBinding().
 class GpuRenderer final : public render::IRenderer {
 public:
-    GpuRenderer(
-        SDL_GPUDevice* device,
-        const std::filesystem::path& shaderDirectory,
-        const std::filesystem::path& spriteSheet);
+    GpuRenderer(SDL_GPUDevice* device, const std::filesystem::path& shaderDirectory,
+                const std::filesystem::path& spriteSheet);
     ~GpuRenderer() override;
 
     GpuRenderer(const GpuRenderer&) = delete;
@@ -45,11 +43,7 @@ public:
     [[nodiscard]] int spriteSheetHeight() const noexcept;
 
 private:
-    enum class BatchKind {
-        Sprites,
-        Meshes,
-        Lines
-    };
+    enum class BatchKind { Sprites, Meshes, Lines };
 
     struct Batch {
         BatchKind kind = BatchKind::Sprites;
@@ -58,25 +52,14 @@ private:
     };
 
     void release() noexcept;
-    SDL_GPUShader* loadShader(
-        const std::filesystem::path& directory,
-        const char* name,
-        SDL_GPUShaderStage stage,
-        std::uint32_t samplerCount,
-        std::uint32_t uniformBufferCount) const;
-    SDL_GPUGraphicsPipeline* createPipeline(
-        SDL_GPUShader* vertex,
-        SDL_GPUShader* fragment,
-        bool spriteLayout,
-        SDL_GPUPrimitiveType primitive,
-        bool depthWrite) const;
+    SDL_GPUShader* loadShader(const std::filesystem::path& directory, const char* name, SDL_GPUShaderStage stage,
+                              std::uint32_t samplerCount, std::uint32_t uniformBufferCount) const;
+    SDL_GPUGraphicsPipeline* createPipeline(SDL_GPUShader* vertex, SDL_GPUShader* fragment, bool spriteLayout,
+                                            SDL_GPUPrimitiveType primitive, bool depthWrite) const;
     void loadSpriteSheet(const std::filesystem::path& file);
     void ensureTarget();
-    void ensureVertexCapacity(
-        SDL_GPUBuffer*& buffer,
-        SDL_GPUTransferBuffer*& transfer,
-        std::uint32_t& capacity,
-        std::uint32_t required);
+    void ensureVertexCapacity(SDL_GPUBuffer*& buffer, SDL_GPUTransferBuffer*& transfer, std::uint32_t& capacity,
+                              std::uint32_t required);
     void extendBatch(BatchKind kind, std::uint32_t first, std::uint32_t count);
 
     SDL_GPUDevice* device_ = nullptr;

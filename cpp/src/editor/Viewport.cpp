@@ -19,10 +19,8 @@ FittedViewport fitViewport(const float availableWidth, const float availableHeig
     return fitted;
 }
 
-ScreenRect textureSourceRect(
-    const std::array<core::Vec2, 4>& coordinates,
-    const int sheetWidth,
-    const int sheetHeight) {
+ScreenRect textureSourceRect(const std::array<core::Vec2, 4>& coordinates, const int sheetWidth,
+                             const int sheetHeight) {
     float minU = std::numeric_limits<float>::max();
     float maxU = std::numeric_limits<float>::lowest();
     float minV = std::numeric_limits<float>::max();
@@ -44,31 +42,20 @@ ViewportProjection::ViewportProjection(const float screenWidth, const float scre
       scaleX_(screenWidth / WorldWidth),
       scaleY_(screenHeight / WorldHeight) {}
 
-ScreenRect ViewportProjection::worldToScreen(
-    const core::Vec2 position,
-    const core::Vec2 size) const {
-    return {
-        (position.x - CameraPosition.x) * scaleX_,
-        screenHeight_ - (position.y - CameraPosition.y + size.y) * scaleY_,
-        size.x * scaleX_,
-        size.y * scaleY_
-    };
+ScreenRect ViewportProjection::worldToScreen(const core::Vec2 position, const core::Vec2 size) const {
+    return {(position.x - CameraPosition.x) * scaleX_,
+            screenHeight_ - (position.y - CameraPosition.y + size.y) * scaleY_, size.x * scaleX_, size.y * scaleY_};
 }
 
 core::Vec2 ViewportProjection::screenToWorld(const float screenX, const float screenY) const {
     const float normalizedX = std::clamp(screenX / screenWidth_, 0.0F, 1.0F);
     const float normalizedY = std::clamp(screenY / screenHeight_, 0.0F, 1.0F);
-    return {
-        CameraPosition.x + normalizedX * WorldWidth,
-        CameraPosition.y + (1.0F - normalizedY) * WorldHeight
-    };
+    return {CameraPosition.x + normalizedX * WorldWidth, CameraPosition.y + (1.0F - normalizedY) * WorldHeight};
 }
 
 std::vector<ScreenLine> ViewportProjection::gridLines(const float gridSize) const {
     std::vector<ScreenLine> lines;
-    if (gridSize <= 0.0F) {
-        return lines;
-    }
+    if (gridSize <= 0.0F) { return lines; }
     const float firstX = std::floor(CameraPosition.x / gridSize) * gridSize;
     for (float worldX = firstX; worldX <= CameraPosition.x + WorldWidth; worldX += gridSize) {
         const float x = (worldX - CameraPosition.x) * scaleX_;

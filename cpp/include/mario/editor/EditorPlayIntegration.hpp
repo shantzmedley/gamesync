@@ -34,9 +34,7 @@ struct RuntimePlayerProxy {
     std::uint8_t blue = 255;
 };
 
-[[nodiscard]] PlayInput normalizedViewportInput(
-    const ViewportInputState& input,
-    bool playing);
+[[nodiscard]] PlayInput normalizedViewportInput(const ViewportInputState& input, bool playing);
 
 // Runtime play state. It never touches authoring data: players exist only in
 // network snapshots.

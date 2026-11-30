@@ -6,12 +6,12 @@
 
 #include "mario/core/LevelStore.hpp"
 #include "mario/core/Math3D.hpp"
-#include "mario/render/Geometry.hpp"
-#include "mario/render/RecordingRenderer.hpp"
 #include "mario/editor/CommandLine.hpp"
 #include "mario/editor/EditorSession.hpp"
 #include "mario/editor/NetworkScenarios.hpp"
 #include "mario/editor/Viewport.hpp"
+#include "mario/render/Geometry.hpp"
+#include "mario/render/RecordingRenderer.hpp"
 #include "support/FakeNetworkPlaySession.hpp"
 
 using namespace mario;
@@ -39,8 +39,8 @@ struct Fixture {
     std::unique_ptr<EditorSession> makeSession() {
         auto ownedStore = std::make_unique<core::MemoryLevelStore>(core::ProjectPaths{"."});
         store = ownedStore.get();
-        auto session = std::make_unique<EditorSession>(
-            std::move(ownedStore), std::make_unique<FakeNetworkPlaySession>(network));
+        auto session =
+            std::make_unique<EditorSession>(std::move(ownedStore), std::make_unique<FakeNetworkPlaySession>(network));
         REQUIRE(session->loadLevel());
         return session;
     }
@@ -127,12 +127,8 @@ void testPlayLifecycleAndEditingLock() {
     REQUIRE(session->editingLocked());
     REQUIRE(!session->handleEscape() || !session->playing());
 
-    if (!session->playing()) {
-        REQUIRE(session->startLocalPlay());
-    }
-    for (int i = 0; i < 30; ++i) {
-        session->update(1.0F / 60.0F);
-    }
+    if (!session->playing()) { REQUIRE(session->startLocalPlay()); }
+    for (int i = 0; i < 30; ++i) { session->update(1.0F / 60.0F); }
     REQUIRE(session->playElapsedSeconds() > 0.0);
     REQUIRE(!session->renderPlayers().empty());
 
@@ -185,7 +181,8 @@ void testViewport() {
     const core::Vec2 world{100.0F, 64.0F};
     const auto rect = projection.worldToScreen(world, {32.0F, 32.0F});
     const auto back = projection.screenToWorld(rect.x, rect.y + rect.height);
-    REQUIRE(std::abs(back.x - world.x) < 0.01F || std::abs(projection.screenToWorld(rect.x, rect.y).x - world.x) < 0.01F);
+    REQUIRE(std::abs(back.x - world.x) < 0.01F ||
+            std::abs(projection.screenToWorld(rect.x, rect.y).x - world.x) < 0.01F);
     REQUIRE(!projection.gridLines(GridSize).empty());
 
     const auto fitted = fitViewport(2000.0F, 500.0F);
@@ -220,27 +217,19 @@ void testCommandLine() {
 
 void testScenariosWithFakeNetwork() {
     const auto network = std::make_shared<FakeNetwork>();
-    const SessionFactory factory = [network] {
-        return std::make_unique<FakeNetworkPlaySession>(network);
-    };
+    const SessionFactory factory = [network] { return std::make_unique<FakeNetworkPlaySession>(network); };
     const core::Level level;
     const auto loopback = runLoopbackScenario(level, factory);
     REQUIRE(loopback.passed);
-    if (!loopback.passed) {
-        std::cerr << loopback.message << '\n';
-    }
+    if (!loopback.passed) { std::cerr << loopback.message << '\n'; }
     const auto twoPlayer = runTwoPlayerScenario(level, factory);
     REQUIRE(twoPlayer.passed);
-    if (!twoPlayer.passed) {
-        std::cerr << twoPlayer.message << '\n';
-    }
+    if (!twoPlayer.passed) { std::cerr << twoPlayer.message << '\n'; }
 }
 
 constexpr float Aspect = 16.0F / 9.0F;
 
-bool near(const float a, const float b, const float tolerance = 0.01F) {
-    return std::abs(a - b) <= tolerance;
-}
+bool near(const float a, const float b, const float tolerance = 0.01F) { return std::abs(a - b) <= tolerance; }
 
 void testScenesAnd3DEditing() {
     Fixture fixture;
@@ -277,8 +266,7 @@ void testScenesAnd3DEditing() {
 
     REQUIRE(!session->selectWithRay({{1000.0F, 500.0F, 1000.0F}, {0.0F, -1.0F, 0.0F}}));
     REQUIRE(!session->selectedId());
-    REQUIRE(session->selectWithRay(
-        {cubePosition + core::Vec3{0.0F, 500.0F, 0.0F}, {0.0F, -1.0F, 0.0F}}));
+    REQUIRE(session->selectWithRay({cubePosition + core::Vec3{0.0F, 500.0F, 0.0F}, {0.0F, -1.0F, 0.0F}}));
     REQUIRE(session->addMovementToSelected() != nullptr);
 
     const auto placement = meshPlacementPosition(core::MeshShape::Cube, {40.0F, 0.0F, -40.0F});
@@ -339,12 +327,11 @@ void testSceneRendering() {
     REQUIRE(recorder.commands[recorder.commands.size() - 2] == Command::Line);
     const auto gridLines = recorder.lines.size() - 4;
     REQUIRE(gridLines > 20);
-    const auto bottomLeft = core::transformPoint(
-        recorder.cameras.front().viewProjection, {CameraPosition.x, CameraPosition.y, 0.0F});
+    const auto bottomLeft =
+        core::transformPoint(recorder.cameras.front().viewProjection, {CameraPosition.x, CameraPosition.y, 0.0F});
     REQUIRE(near(bottomLeft.x, -1.0F) && near(bottomLeft.y, -1.0F));
-    const auto topRight = core::transformPoint(
-        recorder.cameras.front().viewProjection,
-        {CameraPosition.x + WorldWidth, CameraPosition.y + WorldHeight, 0.0F});
+    const auto topRight = core::transformPoint(recorder.cameras.front().viewProjection,
+                                               {CameraPosition.x + WorldWidth, CameraPosition.y + WorldHeight, 0.0F});
     REQUIRE(near(topRight.x, 1.0F) && near(topRight.y, 1.0F));
 
     // The pointer maps back to the same world the camera shows.
@@ -372,8 +359,8 @@ void testSceneRendering() {
     // 12 edges outline the selected cube.
     const auto groundLines = recorder.lines.size() - 12;
     REQUIRE(groundLines > 20);
-    const auto center = core::transformPoint(
-        recorder.cameras.front().viewProjection, session->activeScene().camera.target);
+    const auto center =
+        core::transformPoint(recorder.cameras.front().viewProjection, session->activeScene().camera.target);
     REQUIRE(near(center.x, 0.0F) && near(center.y, 0.0F));
 
     session->beginMeshPlacement(core::MeshShape::Plane);
@@ -455,9 +442,7 @@ void testNetworkedScenes() {
     }
     const auto remoteOnHost = [&] {
         for (const auto& player : host->renderPlayers()) {
-            if (!player.local) {
-                return player;
-            }
+            if (!player.local) { return player; }
         }
         return RenderPlayer{};
     };

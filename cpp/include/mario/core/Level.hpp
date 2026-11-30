@@ -11,10 +11,7 @@
 
 namespace mario::core {
 
-enum class SceneKind {
-    TwoD,
-    ThreeD
-};
+enum class SceneKind { TwoD, ThreeD };
 
 struct Scene {
     StableId id = 0;

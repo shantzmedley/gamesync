@@ -8,11 +8,7 @@
 
 namespace mario::editor {
 
-enum class AutoPlayMode {
-    None,
-    Host,
-    Join
-};
+enum class AutoPlayMode { None, Host, Join };
 
 struct EditorRunOptions {
     int frameLimit = 0;
@@ -24,11 +20,7 @@ struct EditorRunOptions {
     std::string windowTitle = "Mario C++ Editor";
 };
 
-enum class CommandMode {
-    Editor,
-    NetworkSmoke,
-    TwoPlayerSmoke
-};
+enum class CommandMode { Editor, NetworkSmoke, TwoPlayerSmoke };
 
 struct CommandLine {
     CommandMode mode = CommandMode::Editor;
@@ -39,9 +31,8 @@ struct CommandLine {
 [[nodiscard]] std::optional<std::uint16_t> parsePort(const std::string& text);
 
 // Parses arguments (excluding argv[0]). Returns nullopt on invalid usage.
-[[nodiscard]] std::optional<CommandLine> parseCommandLine(
-    const std::vector<std::string>& arguments,
-    std::filesystem::path defaultProjectRoot);
+[[nodiscard]] std::optional<CommandLine> parseCommandLine(const std::vector<std::string>& arguments,
+                                                          std::filesystem::path defaultProjectRoot);
 
 [[nodiscard]] const char* commandLineUsage() noexcept;
 

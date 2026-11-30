@@ -21,9 +21,7 @@ namespace {
 
 std::vector<Uint8> readBinaryFile(const std::filesystem::path& file) {
     std::ifstream input(file, std::ios::binary);
-    if (!input) {
-        throw std::runtime_error("Unable to open shader " + file.string());
-    }
+    if (!input) { throw std::runtime_error("Unable to open shader " + file.string()); }
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
@@ -36,27 +34,17 @@ SDL_GPUSampler* createSampler(SDL_GPUDevice* device, const SDL_GPUFilter filter)
     info.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     info.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     SDL_GPUSampler* sampler = SDL_CreateGPUSampler(device, &info);
-    if (sampler == nullptr) {
-        gpuFailure("SDL_CreateGPUSampler failed");
-    }
+    if (sampler == nullptr) { gpuFailure("SDL_CreateGPUSampler failed"); }
     return sampler;
 }
 
 template <typename Vertex>
-void uploadVertices(
-    SDL_GPUDevice* device,
-    SDL_GPUCopyPass* pass,
-    SDL_GPUTransferBuffer* transfer,
-    SDL_GPUBuffer* buffer,
-    const std::vector<Vertex>& vertices) {
-    if (vertices.empty()) {
-        return;
-    }
+void uploadVertices(SDL_GPUDevice* device, SDL_GPUCopyPass* pass, SDL_GPUTransferBuffer* transfer,
+                    SDL_GPUBuffer* buffer, const std::vector<Vertex>& vertices) {
+    if (vertices.empty()) { return; }
     const auto bytes = static_cast<Uint32>(vertices.size() * sizeof(Vertex));
     void* mapped = SDL_MapGPUTransferBuffer(device, transfer, true);
-    if (mapped == nullptr) {
-        gpuFailure("SDL_MapGPUTransferBuffer failed");
-    }
+    if (mapped == nullptr) { gpuFailure("SDL_MapGPUTransferBuffer failed"); }
     std::memcpy(mapped, vertices.data(), bytes);
     SDL_UnmapGPUTransferBuffer(device, transfer);
 
@@ -70,10 +58,8 @@ void uploadVertices(
 
 } // namespace
 
-GpuRenderer::GpuRenderer(
-    SDL_GPUDevice* device,
-    const std::filesystem::path& shaderDirectory,
-    const std::filesystem::path& spriteSheet)
+GpuRenderer::GpuRenderer(SDL_GPUDevice* device, const std::filesystem::path& shaderDirectory,
+                         const std::filesystem::path& spriteSheet)
     : device_(device) {
     SDL_GPUShader* spriteVertex = nullptr;
     SDL_GPUShader* spriteFragment = nullptr;
@@ -81,9 +67,7 @@ GpuRenderer::GpuRenderer(
     SDL_GPUShader* colorFragment = nullptr;
     const auto releaseShaders = [&] {
         for (SDL_GPUShader* shader : {spriteVertex, spriteFragment, colorVertex, colorFragment}) {
-            if (shader != nullptr) {
-                SDL_ReleaseGPUShader(device_, shader);
-            }
+            if (shader != nullptr) { SDL_ReleaseGPUShader(device_, shader); }
         }
     };
     try {
@@ -95,27 +79,19 @@ GpuRenderer::GpuRenderer(
         } else {
             throw std::runtime_error("The GPU device accepts neither SPIR-V nor DXIL shaders");
         }
-        if (!SDL_GPUTextureSupportsFormat(
-                device_,
-                depthFormat_,
-                SDL_GPU_TEXTURETYPE_2D,
-                SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)) {
+        if (!SDL_GPUTextureSupportsFormat(device_, depthFormat_, SDL_GPU_TEXTURETYPE_2D,
+                                          SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)) {
             depthFormat_ = SDL_GPU_TEXTUREFORMAT_D24_UNORM;
         }
 
         spriteVertex = loadShader(shaderDirectory, "sprite.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-        spriteFragment =
-            loadShader(shaderDirectory, "sprite.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0);
+        spriteFragment = loadShader(shaderDirectory, "sprite.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0);
         colorVertex = loadShader(shaderDirectory, "color.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-        colorFragment =
-            loadShader(shaderDirectory, "color.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
+        colorFragment = loadShader(shaderDirectory, "color.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
 
-        spritePipeline_ = createPipeline(
-            spriteVertex, spriteFragment, true, SDL_GPU_PRIMITIVETYPE_TRIANGLELIST, false);
-        meshPipeline_ = createPipeline(
-            colorVertex, colorFragment, false, SDL_GPU_PRIMITIVETYPE_TRIANGLELIST, true);
-        linePipeline_ = createPipeline(
-            colorVertex, colorFragment, false, SDL_GPU_PRIMITIVETYPE_LINELIST, false);
+        spritePipeline_ = createPipeline(spriteVertex, spriteFragment, true, SDL_GPU_PRIMITIVETYPE_TRIANGLELIST, false);
+        meshPipeline_ = createPipeline(colorVertex, colorFragment, false, SDL_GPU_PRIMITIVETYPE_TRIANGLELIST, true);
+        linePipeline_ = createPipeline(colorVertex, colorFragment, false, SDL_GPU_PRIMITIVETYPE_LINELIST, false);
         releaseShaders();
         spriteVertex = spriteFragment = colorVertex = colorFragment = nullptr;
 
@@ -133,9 +109,7 @@ GpuRenderer::GpuRenderer(
     }
 }
 
-GpuRenderer::~GpuRenderer() {
-    release();
-}
+GpuRenderer::~GpuRenderer() { release(); }
 
 void GpuRenderer::release() noexcept {
     for (SDL_GPUGraphicsPipeline** pipeline : {&spritePipeline_, &meshPipeline_, &linePipeline_}) {
@@ -170,14 +144,11 @@ void GpuRenderer::release() noexcept {
     }
 }
 
-SDL_GPUShader* GpuRenderer::loadShader(
-    const std::filesystem::path& directory,
-    const char* name,
-    const SDL_GPUShaderStage stage,
-    const std::uint32_t samplerCount,
-    const std::uint32_t uniformBufferCount) const {
-    const auto file = directory /
-        (std::string(name) + (shaderFormat_ == SDL_GPU_SHADERFORMAT_SPIRV ? ".spv" : ".dxil"));
+SDL_GPUShader* GpuRenderer::loadShader(const std::filesystem::path& directory, const char* name,
+                                       const SDL_GPUShaderStage stage, const std::uint32_t samplerCount,
+                                       const std::uint32_t uniformBufferCount) const {
+    const auto file =
+        directory / (std::string(name) + (shaderFormat_ == SDL_GPU_SHADERFORMAT_SPIRV ? ".spv" : ".dxil"));
     const auto code = readBinaryFile(file);
     SDL_GPUShaderCreateInfo info{};
     info.code_size = code.size();
@@ -188,22 +159,17 @@ SDL_GPUShader* GpuRenderer::loadShader(
     info.num_samplers = samplerCount;
     info.num_uniform_buffers = uniformBufferCount;
     SDL_GPUShader* shader = SDL_CreateGPUShader(device_, &info);
-    if (shader == nullptr) {
-        gpuFailure("SDL_CreateGPUShader failed for " + file.string());
-    }
+    if (shader == nullptr) { gpuFailure("SDL_CreateGPUShader failed for " + file.string()); }
     return shader;
 }
 
-SDL_GPUGraphicsPipeline* GpuRenderer::createPipeline(
-    SDL_GPUShader* vertex,
-    SDL_GPUShader* fragment,
-    const bool spriteLayout,
-    const SDL_GPUPrimitiveType primitive,
-    const bool depthWrite) const {
+SDL_GPUGraphicsPipeline* GpuRenderer::createPipeline(SDL_GPUShader* vertex, SDL_GPUShader* fragment,
+                                                     const bool spriteLayout, const SDL_GPUPrimitiveType primitive,
+                                                     const bool depthWrite) const {
     SDL_GPUVertexBufferDescription bufferDescription{};
     bufferDescription.slot = 0;
-    bufferDescription.pitch = static_cast<Uint32>(
-        spriteLayout ? sizeof(render::SpriteVertex) : sizeof(render::ColorVertex));
+    bufferDescription.pitch =
+        static_cast<Uint32>(spriteLayout ? sizeof(render::SpriteVertex) : sizeof(render::ColorVertex));
     bufferDescription.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
 
     SDL_GPUVertexAttribute attributes[3]{};
@@ -256,9 +222,7 @@ SDL_GPUGraphicsPipeline* GpuRenderer::createPipeline(
     info.target_info.has_depth_stencil_target = true;
 
     SDL_GPUGraphicsPipeline* pipeline = SDL_CreateGPUGraphicsPipeline(device_, &info);
-    if (pipeline == nullptr) {
-        gpuFailure("SDL_CreateGPUGraphicsPipeline failed");
-    }
+    if (pipeline == nullptr) { gpuFailure("SDL_CreateGPUGraphicsPipeline failed"); }
     return pipeline;
 }
 
@@ -268,8 +232,7 @@ void GpuRenderer::loadSpriteSheet(const std::filesystem::path& file) {
     int channels = 0;
     stbi_uc* pixels = stbi_load(file.string().c_str(), &width, &height, &channels, 4);
     if (pixels == nullptr) {
-        throw std::runtime_error(
-            "Unable to load image " + file.string() + ": " + stbi_failure_reason());
+        throw std::runtime_error("Unable to load image " + file.string() + ": " + stbi_failure_reason());
     }
     const auto freePixels = [](stbi_uc* data) { stbi_image_free(data); };
     const std::unique_ptr<stbi_uc, decltype(freePixels)> ownedPixels(pixels, freePixels);
@@ -284,17 +247,13 @@ void GpuRenderer::loadSpriteSheet(const std::filesystem::path& file) {
     textureInfo.layer_count_or_depth = 1;
     textureInfo.num_levels = 1;
     spriteSheet_ = SDL_CreateGPUTexture(device_, &textureInfo);
-    if (spriteSheet_ == nullptr) {
-        gpuFailure("SDL_CreateGPUTexture for the sprite sheet failed");
-    }
+    if (spriteSheet_ == nullptr) { gpuFailure("SDL_CreateGPUTexture for the sprite sheet failed"); }
 
     SDL_GPUTransferBufferCreateInfo transferInfo{};
     transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     transferInfo.size = bytes;
     SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(device_, &transferInfo);
-    if (transfer == nullptr) {
-        gpuFailure("SDL_CreateGPUTransferBuffer for the sprite sheet failed");
-    }
+    if (transfer == nullptr) { gpuFailure("SDL_CreateGPUTransferBuffer for the sprite sheet failed"); }
     void* mapped = SDL_MapGPUTransferBuffer(device_, transfer, false);
     if (mapped == nullptr) {
         SDL_ReleaseGPUTransferBuffer(device_, transfer);
@@ -320,9 +279,7 @@ void GpuRenderer::loadSpriteSheet(const std::filesystem::path& file) {
     SDL_EndGPUCopyPass(pass);
     const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
     SDL_ReleaseGPUTransferBuffer(device_, transfer);
-    if (!submitted) {
-        gpuFailure("Uploading the sprite sheet failed");
-    }
+    if (!submitted) { gpuFailure("Uploading the sprite sheet failed"); }
     spriteSheetWidth_ = width;
     spriteSheetHeight_ = height;
 }
@@ -333,10 +290,7 @@ void GpuRenderer::setTargetSize(const int width, const int height) {
 }
 
 void GpuRenderer::ensureTarget() {
-    if (colorTarget_ != nullptr &&
-        targetWidth_ == requestedWidth_ && targetHeight_ == requestedHeight_) {
-        return;
-    }
+    if (colorTarget_ != nullptr && targetWidth_ == requestedWidth_ && targetHeight_ == requestedHeight_) { return; }
     SDL_GPUTextureCreateInfo info{};
     info.type = SDL_GPU_TEXTURETYPE_2D;
     info.width = static_cast<Uint32>(requestedWidth_);
@@ -347,9 +301,7 @@ void GpuRenderer::ensureTarget() {
     info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     SDL_GPUTexture* color = SDL_CreateGPUTexture(device_, &info);
-    if (color == nullptr) {
-        gpuFailure("SDL_CreateGPUTexture for the scene view failed");
-    }
+    if (color == nullptr) { gpuFailure("SDL_CreateGPUTexture for the scene view failed"); }
     info.format = depthFormat_;
     info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
     SDL_GPUTexture* depth = SDL_CreateGPUTexture(device_, &info);
@@ -358,12 +310,8 @@ void GpuRenderer::ensureTarget() {
         gpuFailure("SDL_CreateGPUTexture for the scene depth buffer failed");
     }
 
-    if (colorTarget_ != nullptr) {
-        SDL_ReleaseGPUTexture(device_, colorTarget_);
-    }
-    if (depthTarget_ != nullptr) {
-        SDL_ReleaseGPUTexture(device_, depthTarget_);
-    }
+    if (colorTarget_ != nullptr) { SDL_ReleaseGPUTexture(device_, colorTarget_); }
+    if (depthTarget_ != nullptr) { SDL_ReleaseGPUTexture(device_, depthTarget_); }
     colorTarget_ = color;
     depthTarget_ = depth;
     targetBinding_.texture = colorTarget_;
@@ -371,22 +319,15 @@ void GpuRenderer::ensureTarget() {
     targetHeight_ = requestedHeight_;
 }
 
-void GpuRenderer::ensureVertexCapacity(
-    SDL_GPUBuffer*& buffer,
-    SDL_GPUTransferBuffer*& transfer,
-    std::uint32_t& capacity,
-    const std::uint32_t required) {
-    if (required <= capacity) {
-        return;
-    }
+void GpuRenderer::ensureVertexCapacity(SDL_GPUBuffer*& buffer, SDL_GPUTransferBuffer*& transfer,
+                                       std::uint32_t& capacity, const std::uint32_t required) {
+    if (required <= capacity) { return; }
     const std::uint32_t size = std::max(required, std::max(capacity * 2U, 64U * 1024U));
     SDL_GPUBufferCreateInfo bufferInfo{};
     bufferInfo.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
     bufferInfo.size = size;
     SDL_GPUBuffer* newBuffer = SDL_CreateGPUBuffer(device_, &bufferInfo);
-    if (newBuffer == nullptr) {
-        gpuFailure("SDL_CreateGPUBuffer failed");
-    }
+    if (newBuffer == nullptr) { gpuFailure("SDL_CreateGPUBuffer failed"); }
     SDL_GPUTransferBufferCreateInfo transferInfo{};
     transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     transferInfo.size = size;
@@ -395,21 +336,14 @@ void GpuRenderer::ensureVertexCapacity(
         SDL_ReleaseGPUBuffer(device_, newBuffer);
         gpuFailure("SDL_CreateGPUTransferBuffer failed");
     }
-    if (buffer != nullptr) {
-        SDL_ReleaseGPUBuffer(device_, buffer);
-    }
-    if (transfer != nullptr) {
-        SDL_ReleaseGPUTransferBuffer(device_, transfer);
-    }
+    if (buffer != nullptr) { SDL_ReleaseGPUBuffer(device_, buffer); }
+    if (transfer != nullptr) { SDL_ReleaseGPUTransferBuffer(device_, transfer); }
     buffer = newBuffer;
     transfer = newTransfer;
     capacity = size;
 }
 
-void GpuRenderer::extendBatch(
-    const BatchKind kind,
-    const std::uint32_t first,
-    const std::uint32_t count) {
+void GpuRenderer::extendBatch(const BatchKind kind, const std::uint32_t first, const std::uint32_t count) {
     if (!batches_.empty() && batches_.back().kind == kind) {
         batches_.back().count += count;
     } else {
@@ -428,44 +362,31 @@ void GpuRenderer::beginScene(const render::SceneCamera& camera) {
 void GpuRenderer::drawSprite(const render::SpriteDraw& sprite) {
     const auto first = static_cast<std::uint32_t>(spriteVertices_.size());
     render::appendSprite(sprite, spriteVertices_);
-    extendBatch(
-        BatchKind::Sprites, first, static_cast<std::uint32_t>(spriteVertices_.size()) - first);
+    extendBatch(BatchKind::Sprites, first, static_cast<std::uint32_t>(spriteVertices_.size()) - first);
 }
 
 void GpuRenderer::drawMesh(const render::MeshDraw& mesh) {
     const auto first = static_cast<std::uint32_t>(colorVertices_.size());
     render::appendMesh(mesh, colorVertices_);
-    extendBatch(
-        BatchKind::Meshes, first, static_cast<std::uint32_t>(colorVertices_.size()) - first);
+    extendBatch(BatchKind::Meshes, first, static_cast<std::uint32_t>(colorVertices_.size()) - first);
 }
 
 void GpuRenderer::drawLine(const render::LineDraw& line) {
     const auto first = static_cast<std::uint32_t>(colorVertices_.size());
     render::appendLine(line, colorVertices_);
-    extendBatch(
-        BatchKind::Lines, first, static_cast<std::uint32_t>(colorVertices_.size()) - first);
+    extendBatch(BatchKind::Lines, first, static_cast<std::uint32_t>(colorVertices_.size()) - first);
 }
 
-void GpuRenderer::endScene() {
-    scenePending_ = true;
-}
+void GpuRenderer::endScene() { scenePending_ = true; }
 
 void GpuRenderer::flush(SDL_GPUCommandBuffer* commands) {
-    if (!scenePending_) {
-        return;
-    }
+    if (!scenePending_) { return; }
     scenePending_ = false;
     ensureTarget();
-    ensureVertexCapacity(
-        spriteBuffer_,
-        spriteTransfer_,
-        spriteCapacity_,
-        static_cast<std::uint32_t>(spriteVertices_.size() * sizeof(render::SpriteVertex)));
-    ensureVertexCapacity(
-        colorBuffer_,
-        colorTransfer_,
-        colorCapacity_,
-        static_cast<std::uint32_t>(colorVertices_.size() * sizeof(render::ColorVertex)));
+    ensureVertexCapacity(spriteBuffer_, spriteTransfer_, spriteCapacity_,
+                         static_cast<std::uint32_t>(spriteVertices_.size() * sizeof(render::SpriteVertex)));
+    ensureVertexCapacity(colorBuffer_, colorTransfer_, colorCapacity_,
+                         static_cast<std::uint32_t>(colorVertices_.size() * sizeof(render::ColorVertex)));
 
     if (!spriteVertices_.empty() || !colorVertices_.empty()) {
         SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(commands);
@@ -476,8 +397,7 @@ void GpuRenderer::flush(SDL_GPUCommandBuffer* commands) {
 
     SDL_GPUColorTargetInfo color{};
     color.texture = colorTarget_;
-    color.clear_color = {
-        camera_.clearColor.r, camera_.clearColor.g, camera_.clearColor.b, camera_.clearColor.a};
+    color.clear_color = {camera_.clearColor.r, camera_.clearColor.g, camera_.clearColor.b, camera_.clearColor.a};
     color.load_op = SDL_GPU_LOADOP_CLEAR;
     color.store_op = SDL_GPU_STOREOP_STORE;
     color.cycle = true;
@@ -490,8 +410,7 @@ void GpuRenderer::flush(SDL_GPUCommandBuffer* commands) {
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     depth.cycle = true;
 
-    SDL_PushGPUVertexUniformData(
-        commands, 0, camera_.viewProjection.m.data(), sizeof(camera_.viewProjection.m));
+    SDL_PushGPUVertexUniformData(commands, 0, camera_.viewProjection.m.data(), sizeof(camera_.viewProjection.m));
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(commands, &color, 1, &depth);
     for (const auto& batch : batches_) {
         SDL_GPUBufferBinding vertexBinding{};
@@ -500,8 +419,7 @@ void GpuRenderer::flush(SDL_GPUCommandBuffer* commands) {
             vertexBinding.buffer = spriteBuffer_;
             SDL_BindGPUFragmentSamplers(pass, 0, &spriteSheetBinding_, 1);
         } else {
-            SDL_BindGPUGraphicsPipeline(
-                pass, batch.kind == BatchKind::Meshes ? meshPipeline_ : linePipeline_);
+            SDL_BindGPUGraphicsPipeline(pass, batch.kind == BatchKind::Meshes ? meshPipeline_ : linePipeline_);
             vertexBinding.buffer = colorBuffer_;
         }
         SDL_BindGPUVertexBuffers(pass, 0, &vertexBinding, 1);
@@ -510,20 +428,12 @@ void GpuRenderer::flush(SDL_GPUCommandBuffer* commands) {
     SDL_EndGPURenderPass(pass);
 }
 
-const SDL_GPUTextureSamplerBinding* GpuRenderer::targetBinding() const noexcept {
-    return &targetBinding_;
-}
+const SDL_GPUTextureSamplerBinding* GpuRenderer::targetBinding() const noexcept { return &targetBinding_; }
 
-const SDL_GPUTextureSamplerBinding* GpuRenderer::spriteSheetBinding() const noexcept {
-    return &spriteSheetBinding_;
-}
+const SDL_GPUTextureSamplerBinding* GpuRenderer::spriteSheetBinding() const noexcept { return &spriteSheetBinding_; }
 
-int GpuRenderer::spriteSheetWidth() const noexcept {
-    return spriteSheetWidth_;
-}
+int GpuRenderer::spriteSheetWidth() const noexcept { return spriteSheetWidth_; }
 
-int GpuRenderer::spriteSheetHeight() const noexcept {
-    return spriteSheetHeight_;
-}
+int GpuRenderer::spriteSheetHeight() const noexcept { return spriteSheetHeight_; }
 
 } // namespace mario::editor

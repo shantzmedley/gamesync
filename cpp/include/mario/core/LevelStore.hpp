@@ -24,9 +24,7 @@ public:
 // replaced through LevelFileOperations.
 class FileLevelStore final : public ILevelStore {
 public:
-    explicit FileLevelStore(
-        ProjectPaths paths,
-        std::unique_ptr<LevelFileOperations> operations = nullptr);
+    explicit FileLevelStore(ProjectPaths paths, std::unique_ptr<LevelFileOperations> operations = nullptr);
 
     [[nodiscard]] Level load() override;
     void save(const Level& level) override;
@@ -40,9 +38,7 @@ private:
 // Keeps the serialized level in memory; useful for tests and tools.
 class MemoryLevelStore final : public ILevelStore {
 public:
-    explicit MemoryLevelStore(
-        ProjectPaths paths,
-        std::string contents = R"({"schemaVersion":1,"objects":[]})");
+    explicit MemoryLevelStore(ProjectPaths paths, std::string contents = R"({"schemaVersion":1,"objects":[]})");
 
     [[nodiscard]] Level load() override;
     void save(const Level& level) override;

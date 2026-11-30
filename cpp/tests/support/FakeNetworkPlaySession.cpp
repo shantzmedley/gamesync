@@ -7,9 +7,7 @@ namespace mario::editor::testing {
 
 std::shared_ptr<FakeNetwork::Server> FakeNetwork::createServer(const std::uint16_t requestedPort) {
     const std::uint16_t port = requestedPort == 0 ? nextEphemeralPort_++ : requestedPort;
-    if (servers_.contains(port)) {
-        return nullptr;
-    }
+    if (servers_.contains(port)) { return nullptr; }
     auto server = std::make_shared<Server>();
     server->port = port;
     servers_[port] = server;
@@ -21,32 +19,19 @@ std::shared_ptr<FakeNetwork::Server> FakeNetwork::findServer(const std::uint16_t
     return found == servers_.end() ? nullptr : found->second;
 }
 
-void FakeNetwork::removeServer(const std::uint16_t port) {
-    servers_.erase(port);
-}
+void FakeNetwork::removeServer(const std::uint16_t port) { servers_.erase(port); }
 
-FakeNetworkPlaySession::FakeNetworkPlaySession(std::shared_ptr<FakeNetwork> network)
-    : network_(std::move(network)) {}
+FakeNetworkPlaySession::FakeNetworkPlaySession(std::shared_ptr<FakeNetwork> network) : network_(std::move(network)) {}
 
-FakeNetworkPlaySession::~FakeNetworkPlaySession() {
-    stop();
-}
+FakeNetworkPlaySession::~FakeNetworkPlaySession() { stop(); }
 
-bool FakeNetworkPlaySession::available() const noexcept {
-    return true;
-}
+bool FakeNetworkPlaySession::available() const noexcept { return true; }
 
-bool FakeNetworkPlaySession::running() const noexcept {
-    return server_ != nullptr;
-}
+bool FakeNetworkPlaySession::running() const noexcept { return server_ != nullptr; }
 
-std::string FakeNetworkPlaySession::status() const {
-    return state_.status;
-}
+std::string FakeNetworkPlaySession::status() const { return state_.status; }
 
-PlaySessionState FakeNetworkPlaySession::state() const {
-    return state_;
-}
+PlaySessionState FakeNetworkPlaySession::state() const { return state_; }
 
 bool FakeNetworkPlaySession::start(const PlaySessionConfig& config, std::string& error) {
     stop();
@@ -63,9 +48,7 @@ bool FakeNetworkPlaySession::start(const PlaySessionConfig& config, std::string&
 
     if (config.role == PlaySessionRole::Host) {
         server_ = network_->createServer(config.port);
-        if (!server_) {
-            error = "Server start failed: port in use";
-        }
+        if (!server_) { error = "Server start failed: port in use"; }
         ownsServer_ = true;
         state_.endpoint = "127.0.0.1";
     } else {
@@ -73,9 +56,7 @@ bool FakeNetworkPlaySession::start(const PlaySessionConfig& config, std::string&
             error = "Client start failed: host and port are required";
         } else {
             server_ = network_->findServer(config.port);
-            if (!server_) {
-                error = "Client start failed: no server on port " + std::to_string(config.port);
-            }
+            if (!server_) { error = "Client start failed: no server on port " + std::to_string(config.port); }
         }
         state_.endpoint = config.host;
     }
@@ -106,9 +87,7 @@ bool FakeNetworkPlaySession::start(const PlaySessionConfig& config, std::string&
 }
 
 void FakeNetworkPlaySession::pump(const float deltaSeconds) {
-    if (!server_) {
-        return;
-    }
+    if (!server_) { return; }
     ++pumpCount_;
     server_->inputs[*playerId_] = input_;
     // Only the hosting session advances the simulation, like the real server.
@@ -129,9 +108,7 @@ void FakeNetworkPlaySession::pump(const float deltaSeconds) {
 }
 
 void FakeNetworkPlaySession::submitInput(const PlayInput input) {
-    if (!server_) {
-        return;
-    }
+    if (!server_) { return; }
     const float length = std::hypot(input.x, input.y);
     input_ = length > 1.0F ? PlayInput{input.x / length, input.y / length} : input;
 }
@@ -144,9 +121,7 @@ void FakeNetworkPlaySession::setLocalScene(const PlaySceneBinding scene) {
     }
 }
 
-bool FakeNetworkPlaySession::replicatesScenes() const noexcept {
-    return true;
-}
+bool FakeNetworkPlaySession::replicatesScenes() const noexcept { return true; }
 
 void FakeNetworkPlaySession::stop() noexcept {
     if (server_ && playerId_) {
@@ -154,9 +129,7 @@ void FakeNetworkPlaySession::stop() noexcept {
         server_->inputs.erase(*playerId_);
         server_->planes.erase(*playerId_);
     }
-    if (server_ && ownsServer_ && network_) {
-        network_->removeServer(server_->port);
-    }
+    if (server_ && ownsServer_ && network_) { network_->removeServer(server_->port); }
     server_.reset();
     ownsServer_ = false;
     playerId_.reset();
@@ -172,19 +145,13 @@ std::optional<std::uint16_t> FakeNetworkPlaySession::boundPort() const {
     return server_ ? std::optional<std::uint16_t>{server_->port} : std::nullopt;
 }
 
-std::optional<std::uint32_t> FakeNetworkPlaySession::localPlayerId() const {
-    return playerId_;
-}
+std::optional<std::uint32_t> FakeNetworkPlaySession::localPlayerId() const { return playerId_; }
 
 std::optional<PlaySnapshot> FakeNetworkPlaySession::latestSnapshot() const {
-    if (!server_) {
-        return std::nullopt;
-    }
+    if (!server_) { return std::nullopt; }
     PlaySnapshot snapshot;
     snapshot.tick = server_->tick;
-    for (const auto& [id, player] : server_->players) {
-        snapshot.entities.push_back(player);
-    }
+    for (const auto& [id, player] : server_->players) { snapshot.entities.push_back(player); }
     return snapshot;
 }
 
@@ -194,12 +161,8 @@ std::vector<PlaySessionEvent> FakeNetworkPlaySession::drainEvents() {
     return result;
 }
 
-PlayInput FakeNetworkPlaySession::lastSubmittedInput() const noexcept {
-    return input_;
-}
+PlayInput FakeNetworkPlaySession::lastSubmittedInput() const noexcept { return input_; }
 
-int FakeNetworkPlaySession::pumpCount() const noexcept {
-    return pumpCount_;
-}
+int FakeNetworkPlaySession::pumpCount() const noexcept { return pumpCount_; }
 
 } // namespace mario::editor::testing

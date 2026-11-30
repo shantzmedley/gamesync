@@ -15,17 +15,11 @@ namespace {
 
 class UnavailableNetworkPlaySession final : public INetworkPlaySession {
 public:
-    bool available() const noexcept override {
-        return false;
-    }
+    bool available() const noexcept override { return false; }
 
-    bool running() const noexcept override {
-        return false;
-    }
+    bool running() const noexcept override { return false; }
 
-    std::string status() const override {
-        return "SyncVibe runtime not linked";
-    }
+    std::string status() const override { return "SyncVibe runtime not linked"; }
 
     PlaySessionState state() const override {
         PlaySessionState value;
@@ -42,26 +36,16 @@ public:
     void pump(float) override {}
     void submitInput(PlayInput) override {}
     void setLocalScene(PlaySceneBinding) override {}
-    bool replicatesScenes() const noexcept override {
-        return false;
-    }
+    bool replicatesScenes() const noexcept override { return false; }
     void stop() noexcept override {}
 
-    std::optional<std::uint16_t> boundPort() const override {
-        return std::nullopt;
-    }
+    std::optional<std::uint16_t> boundPort() const override { return std::nullopt; }
 
-    std::optional<std::uint32_t> localPlayerId() const override {
-        return std::nullopt;
-    }
+    std::optional<std::uint32_t> localPlayerId() const override { return std::nullopt; }
 
-    std::optional<PlaySnapshot> latestSnapshot() const override {
-        return std::nullopt;
-    }
+    std::optional<PlaySnapshot> latestSnapshot() const override { return std::nullopt; }
 
-    std::vector<PlaySessionEvent> drainEvents() override {
-        return {};
-    }
+    std::vector<PlaySessionEvent> drainEvents() override { return {}; }
 };
 
 #if MARIO_ENABLE_NETWORK_PLAY
@@ -95,25 +79,15 @@ PlaySnapshot convertSnapshot(const Snapshot& snapshot, const PlayPlane plane) {
 
 class SyncVibeNetworkPlaySession final : public INetworkPlaySession {
 public:
-    ~SyncVibeNetworkPlaySession() override {
-        stop();
-    }
+    ~SyncVibeNetworkPlaySession() override { stop(); }
 
-    bool available() const noexcept override {
-        return true;
-    }
+    bool available() const noexcept override { return true; }
 
-    bool running() const noexcept override {
-        return running_;
-    }
+    bool running() const noexcept override { return running_; }
 
-    std::string status() const override {
-        return state_.status;
-    }
+    std::string status() const override { return state_.status; }
 
-    PlaySessionState state() const override {
-        return state_;
-    }
+    PlaySessionState state() const override { return state_; }
 
     bool start(const PlaySessionConfig& config, std::string& error) override {
         stop();
@@ -123,61 +97,42 @@ public:
         state_ = {};
         state_.role = config.role;
         state_.connection = PlayConnectionState::Connecting;
-        state_.endpoint = config.role == PlaySessionRole::Host
-            ? "127.0.0.1"
-            : config.host;
+        state_.endpoint = config.role == PlaySessionRole::Host ? "127.0.0.1" : config.host;
         state_.port = config.port;
-        state_.status = config.role == PlaySessionRole::Host
-            ? "Starting local host"
-            : "Starting client";
+        state_.status = config.role == PlaySessionRole::Host ? "Starting local host" : "Starting client";
 
         if (config.role == PlaySessionRole::Host) {
             server_ = std::make_unique<ServerSession>();
             const auto serverStatus = server_->Start(config.port);
-            if (!serverStatus.ok()) {
-                return failStart("Server start failed: " + serverStatus.message, error);
-            }
+            if (!serverStatus.ok()) { return failStart("Server start failed: " + serverStatus.message, error); }
             state_.port = server_->BoundPort();
-            if (state_.port == 0) {
-                return failStart("Server start failed: no bound port", error);
-            }
+            if (state_.port == 0) { return failStart("Server start failed: no bound port", error); }
         } else if (config.host.empty() || config.port == 0) {
             return failStart("Client start failed: host and port are required", error);
         }
 
         client_ = std::make_unique<ClientSession>();
         const auto clientStatus = client_->Start(state_.endpoint, state_.port);
-        if (!clientStatus.ok()) {
-            return failStart("Client start failed: " + clientStatus.message, error);
-        }
+        if (!clientStatus.ok()) { return failStart("Client start failed: " + clientStatus.message, error); }
 
         running_ = true;
-        state_.status = config.role == PlaySessionRole::Host
-            ? "Local host started; connecting client"
-            : "Client started; connecting";
-        events_.push_back({
-            PlaySessionEventKind::Information,
-            state_.status
-        });
+        state_.status = config.role == PlaySessionRole::Host ? "Local host started; connecting client"
+                                                             : "Client started; connecting";
+        events_.push_back({PlaySessionEventKind::Information, state_.status});
         drainRuntimeEvents();
         error.clear();
         return true;
     }
 
     void pump(const float deltaSeconds) override {
-        if (!running_) {
-            return;
-        }
+        if (!running_) { return; }
         if (!std::isfinite(deltaSeconds) || deltaSeconds < 0.0F) {
             failRunning("Play pump failed: invalid delta time");
             return;
         }
 
         if (client_->LocalPlayerId().has_value()) {
-            const auto inputStatus = client_->SubmitInput({
-                desiredInput_.x,
-                desiredInput_.y
-            });
+            const auto inputStatus = client_->SubmitInput({desiredInput_.x, desiredInput_.y});
             if (!inputStatus.ok()) {
                 failRunning("Input submission failed: " + inputStatus.message);
                 return;
@@ -212,9 +167,7 @@ public:
     }
 
     void submitInput(const PlayInput input) override {
-        if (!running_) {
-            return;
-        }
+        if (!running_) { return; }
         const float length = std::hypot(input.x, input.y);
         if (!std::isfinite(length)) {
             failRunning("Input submission failed: direction must be finite");
@@ -227,13 +180,9 @@ public:
         }
     }
 
-    void setLocalScene(const PlaySceneBinding scene) override {
-        scene_ = scene;
-    }
+    void setLocalScene(const PlaySceneBinding scene) override { scene_ = scene; }
 
-    bool replicatesScenes() const noexcept override {
-        return false;
-    }
+    bool replicatesScenes() const noexcept override { return false; }
 
     void stop() noexcept override {
         try {
@@ -241,9 +190,7 @@ public:
             running_ = false;
             state_.connected = false;
             state_.assigned = false;
-            state_.connection = available()
-                ? PlayConnectionState::Stopped
-                : PlayConnectionState::Unavailable;
+            state_.connection = available() ? PlayConnectionState::Stopped : PlayConnectionState::Unavailable;
             state_.status = "Stopped";
             state_.tick = 0;
             desiredInput_ = {};
@@ -256,25 +203,17 @@ public:
     }
 
     std::optional<std::uint16_t> boundPort() const override {
-        return state_.port == 0
-            ? std::nullopt
-            : std::optional<std::uint16_t>{state_.port};
+        return state_.port == 0 ? std::nullopt : std::optional<std::uint16_t>{state_.port};
     }
 
     std::optional<std::uint32_t> localPlayerId() const override {
-        if (!client_) {
-            return std::nullopt;
-        }
+        if (!client_) { return std::nullopt; }
         const auto id = client_->LocalPlayerId();
-        return id.has_value()
-            ? std::optional<std::uint32_t>{static_cast<std::uint32_t>(*id)}
-            : std::nullopt;
+        return id.has_value() ? std::optional<std::uint32_t>{static_cast<std::uint32_t>(*id)} : std::nullopt;
     }
 
     std::optional<PlaySnapshot> latestSnapshot() const override {
-        if (server_ && server_->IsRunning()) {
-            return convertSnapshot(server_->CurrentSnapshot(), scene_.plane);
-        }
+        if (server_ && server_->IsRunning()) { return convertSnapshot(server_->CurrentSnapshot(), scene_.plane); }
         if (client_ && client_->LatestSnapshot().has_value()) {
             return convertSnapshot(*client_->LatestSnapshot(), scene_.plane);
         }
@@ -324,9 +263,7 @@ private:
     void updateState() {
         state_.connected = client_ && client_->IsConnected();
         state_.assigned = localPlayerId().has_value();
-        if (const auto snapshot = latestSnapshot()) {
-            state_.tick = snapshot->tick;
-        }
+        if (const auto snapshot = latestSnapshot()) { state_.tick = snapshot->tick; }
 
         if (state_.assigned) {
             state_.connection = PlayConnectionState::Assigned;
@@ -342,14 +279,10 @@ private:
 
     void drainRuntimeEvents() {
         if (server_) {
-            for (const auto& event : server_->DrainEvents()) {
-                translateEvent(event, true);
-            }
+            for (const auto& event : server_->DrainEvents()) { translateEvent(event, true); }
         }
         if (client_) {
-            for (const auto& event : client_->DrainEvents()) {
-                translateEvent(event, false);
-            }
+            for (const auto& event : client_->DrainEvents()) { translateEvent(event, false); }
         }
     }
 
@@ -358,9 +291,7 @@ private:
         switch (event.type) {
         case EventType::Connected:
             translated.kind = PlaySessionEventKind::Connected;
-            translated.message = serverEvent
-                ? "Local client connected to server"
-                : "Connected to local server";
+            translated.message = serverEvent ? "Local client connected to server" : "Connected to local server";
             break;
         case EventType::Disconnected:
             translated.kind = PlaySessionEventKind::Disconnected;
@@ -369,20 +300,16 @@ private:
             break;
         case EventType::PlayerAssigned:
             translated.kind = PlaySessionEventKind::PlayerAssigned;
-            translated.message =
-                "Assigned player " + std::to_string(event.player_id);
+            translated.message = "Assigned player " + std::to_string(event.player_id);
             break;
         case EventType::ProtocolError:
         case EventType::TransportError:
             translated.kind = PlaySessionEventKind::Error;
-            translated.message = event.message.empty()
-                ? "SyncVibe runtime error"
-                : event.message;
+            translated.message = event.message.empty() ? "SyncVibe runtime error" : event.message;
             state_.latestError = translated.message;
             runtimeEventError_ = translated.message;
             break;
-        case EventType::SnapshotReceived:
-            return;
+        case EventType::SnapshotReceived: return;
         case EventType::Started:
         case EventType::Stopped:
             translated.kind = PlaySessionEventKind::Information;

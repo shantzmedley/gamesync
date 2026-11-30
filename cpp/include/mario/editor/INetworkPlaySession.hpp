@@ -9,10 +9,7 @@
 
 namespace mario::editor {
 
-enum class PlaySessionRole {
-    Host,
-    Client
-};
+enum class PlaySessionRole { Host, Client };
 
 struct PlaySessionConfig {
     PlaySessionRole role = PlaySessionRole::Host;
@@ -53,27 +50,14 @@ struct PlaySnapshot {
     std::vector<PlayEntityState> entities;
 };
 
-enum class PlaySessionEventKind {
-    Information,
-    Connected,
-    Disconnected,
-    PlayerAssigned,
-    Error
-};
+enum class PlaySessionEventKind { Information, Connected, Disconnected, PlayerAssigned, Error };
 
 struct PlaySessionEvent {
     PlaySessionEventKind kind = PlaySessionEventKind::Information;
     std::string message;
 };
 
-enum class PlayConnectionState {
-    Unavailable,
-    Stopped,
-    Connecting,
-    Connected,
-    Assigned,
-    Error
-};
+enum class PlayConnectionState { Unavailable, Stopped, Connecting, Connected, Assigned, Error };
 
 struct PlaySessionState {
     PlaySessionRole role = PlaySessionRole::Host;
@@ -114,16 +98,11 @@ public:
 
 class PlaySessionController {
 public:
-    explicit PlaySessionController(std::unique_ptr<INetworkPlaySession> session)
-        : session_(std::move(session)) {}
+    explicit PlaySessionController(std::unique_ptr<INetworkPlaySession> session) : session_(std::move(session)) {}
 
-    [[nodiscard]] bool available() const noexcept {
-        return session_ != nullptr && session_->available();
-    }
+    [[nodiscard]] bool available() const noexcept { return session_ != nullptr && session_->available(); }
 
-    [[nodiscard]] bool running() const noexcept {
-        return session_ != nullptr && session_->running();
-    }
+    [[nodiscard]] bool running() const noexcept { return session_ != nullptr && session_->running(); }
 
     [[nodiscard]] std::string status() const {
         return session_ == nullptr ? "No play-session adapter installed" : session_->status();
@@ -140,46 +119,30 @@ public:
     }
 
     bool startHost(const std::uint16_t port, std::string& error) {
-        return session_ != nullptr &&
-            session_->start(PlaySessionConfig{PlaySessionRole::Host, {}, port}, error);
+        return session_ != nullptr && session_->start(PlaySessionConfig{PlaySessionRole::Host, {}, port}, error);
     }
 
-    bool startClient(
-        std::string host,
-        const std::uint16_t port,
-        std::string& error) {
+    bool startClient(std::string host, const std::uint16_t port, std::string& error) {
         return session_ != nullptr &&
-            session_->start(
-                PlaySessionConfig{PlaySessionRole::Client, std::move(host), port},
-                error);
+               session_->start(PlaySessionConfig{PlaySessionRole::Client, std::move(host), port}, error);
     }
 
     void pump(const float deltaSeconds) {
-        if (running()) {
-            session_->pump(deltaSeconds);
-        }
+        if (running()) { session_->pump(deltaSeconds); }
     }
 
     void submitInput(const PlayInput input) {
-        if (running()) {
-            session_->submitInput(input);
-        }
+        if (running()) { session_->submitInput(input); }
     }
 
     void setLocalScene(const PlaySceneBinding scene) {
-        if (session_ != nullptr) {
-            session_->setLocalScene(scene);
-        }
+        if (session_ != nullptr) { session_->setLocalScene(scene); }
     }
 
-    [[nodiscard]] bool replicatesScenes() const noexcept {
-        return session_ != nullptr && session_->replicatesScenes();
-    }
+    [[nodiscard]] bool replicatesScenes() const noexcept { return session_ != nullptr && session_->replicatesScenes(); }
 
     void stop() noexcept {
-        if (session_ != nullptr) {
-            session_->stop();
-        }
+        if (session_ != nullptr) { session_->stop(); }
     }
 
     [[nodiscard]] std::optional<std::uint16_t> boundPort() const {
@@ -195,9 +158,7 @@ public:
     }
 
     [[nodiscard]] std::vector<PlaySessionEvent> drainEvents() {
-        return session_ == nullptr
-            ? std::vector<PlaySessionEvent>{}
-            : session_->drainEvents();
+        return session_ == nullptr ? std::vector<PlaySessionEvent>{} : session_->drainEvents();
     }
 
 private:

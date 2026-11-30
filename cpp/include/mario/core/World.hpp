@@ -25,20 +25,14 @@ struct Vec3 {
     float z = 0.0F;
 
     constexpr Vec3() = default;
-    constexpr Vec3(const float xValue, const float yValue, const float zValue)
-        : x(xValue), y(yValue), z(zValue) {}
-    constexpr Vec3(const Vec2 value, const float zValue = 0.0F)
-        : x(value.x), y(value.y), z(zValue) {}
+    constexpr Vec3(const float xValue, const float yValue, const float zValue) : x(xValue), y(yValue), z(zValue) {}
+    constexpr Vec3(const Vec2 value, const float zValue = 0.0F) : x(value.x), y(value.y), z(zValue) {}
 
     [[nodiscard]] constexpr Vec2 xy() const { return {x, y}; }
 };
 
-[[nodiscard]] constexpr Vec3 operator+(const Vec3 a, const Vec3 b) {
-    return {a.x + b.x, a.y + b.y, a.z + b.z};
-}
-[[nodiscard]] constexpr Vec3 operator-(const Vec3 a, const Vec3 b) {
-    return {a.x - b.x, a.y - b.y, a.z - b.z};
-}
+[[nodiscard]] constexpr Vec3 operator+(const Vec3 a, const Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+[[nodiscard]] constexpr Vec3 operator-(const Vec3 a, const Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 [[nodiscard]] constexpr Vec3 operator*(const Vec3 a, const float scale) {
     return {a.x * scale, a.y * scale, a.z * scale};
 }
@@ -70,9 +64,7 @@ struct Sprite {
     float width = 16.0F;
     float height = 16.0F;
     TextureReference texture{};
-    std::array<Vec2, 4> textureCoordinates{{
-        {1.0F, 1.0F}, {1.0F, 0.0F}, {0.0F, 0.0F}, {0.0F, 1.0F}
-    }};
+    std::array<Vec2, 4> textureCoordinates{{{1.0F, 1.0F}, {1.0F, 0.0F}, {0.0F, 0.0F}, {0.0F, 1.0F}}};
 };
 
 struct SpriteRenderer {
@@ -88,10 +80,7 @@ struct UnknownComponent {
     nlohmann::json payload = nlohmann::json::object();
 };
 
-enum class MovementPattern {
-    Horizontal,
-    Vertical
-};
+enum class MovementPattern { Horizontal, Vertical };
 
 struct Movement {
     StableId id = 0;
@@ -101,10 +90,7 @@ struct Movement {
     nlohmann::json preservedComponent = nlohmann::json::object();
 };
 
-enum class MeshShape {
-    Cube,
-    Plane
-};
+enum class MeshShape { Cube, Plane };
 
 struct MeshRenderer {
     StableId id = 0;
@@ -138,10 +124,7 @@ public:
     [[nodiscard]] GameObject* find(StableId id);
     [[nodiscard]] const GameObject* find(StableId id) const;
 
-    GameObject& createSpriteObject(
-        std::size_t tileIndex,
-        Vec2 position,
-        const std::filesystem::path& spriteSheetPath);
+    GameObject& createSpriteObject(std::size_t tileIndex, Vec2 position, const std::filesystem::path& spriteSheetPath);
     GameObject& createMeshObject(MeshShape shape, Vec3 position);
 
     Movement& addMovement(GameObject& object);
@@ -173,11 +156,8 @@ inline constexpr std::size_t PaletteTileCount = 26;
 // Ping-pong offset from an object's authored position after `seconds` of play.
 [[nodiscard]] Vec2 movementOffset(const Movement& movement, double seconds);
 
-[[nodiscard]] std::array<Vec2, 4> spriteCoordinatesForTile(
-    std::size_t tileIndex,
-    int sheetWidth = 224,
-    int sheetHeight = 32,
-    int tileWidth = 16,
-    int tileHeight = 16);
+[[nodiscard]] std::array<Vec2, 4> spriteCoordinatesForTile(std::size_t tileIndex, int sheetWidth = 224,
+                                                           int sheetHeight = 32, int tileWidth = 16,
+                                                           int tileHeight = 16);
 
 } // namespace mario::core

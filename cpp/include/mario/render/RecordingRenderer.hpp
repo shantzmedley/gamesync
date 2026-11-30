@@ -9,13 +9,7 @@ namespace mario::render {
 // Test double that records every call instead of drawing.
 class RecordingRenderer final : public IRenderer {
 public:
-    enum class Command {
-        Begin,
-        Sprite,
-        Mesh,
-        Line,
-        End
-    };
+    enum class Command { Begin, Sprite, Mesh, Line, End };
 
     void beginScene(const SceneCamera& camera) override {
         cameras.push_back(camera);
@@ -37,9 +31,7 @@ public:
         commands.push_back(Command::Line);
     }
 
-    void endScene() override {
-        commands.push_back(Command::End);
-    }
+    void endScene() override { commands.push_back(Command::End); }
 
     void clear() {
         cameras.clear();

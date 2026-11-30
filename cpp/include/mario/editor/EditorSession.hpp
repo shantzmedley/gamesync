@@ -80,9 +80,7 @@ struct RenderPlayer {
 // file system. Dependencies (level storage, network session) are injected.
 class EditorSession {
 public:
-    EditorSession(
-        std::unique_ptr<core::ILevelStore> store,
-        std::unique_ptr<INetworkPlaySession> playSession);
+    EditorSession(std::unique_ptr<core::ILevelStore> store, std::unique_ptr<INetworkPlaySession> playSession);
 
     // Level
     bool loadLevel();
@@ -167,26 +165,18 @@ public:
     bool handleEscape();
 
     // Render data for the active scene
-    [[nodiscard]] std::vector<RenderSprite> renderSprites(
-        std::optional<core::Vec2> hoverWorld = std::nullopt) const;
-    [[nodiscard]] std::vector<RenderMesh> renderMeshes(
-        std::optional<core::Vec3> hoverGround = std::nullopt) const;
+    [[nodiscard]] std::vector<RenderSprite> renderSprites(std::optional<core::Vec2> hoverWorld = std::nullopt) const;
+    [[nodiscard]] std::vector<RenderMesh> renderMeshes(std::optional<core::Vec3> hoverGround = std::nullopt) const;
     // Players in the active scene.
     [[nodiscard]] std::vector<RenderPlayer> renderPlayers() const;
 
     // Draws the active scene: grid, objects, selection, placement preview and
     // players.
-    void render(
-        render::IRenderer& renderer,
-        float aspect,
-        std::optional<ViewPointer> hover = std::nullopt) const;
+    void render(render::IRenderer& renderer, float aspect, std::optional<ViewPointer> hover = std::nullopt) const;
 
 private:
     void render2D(render::IRenderer& renderer, std::optional<ViewPointer> hover) const;
-    void render3D(
-        render::IRenderer& renderer,
-        float aspect,
-        std::optional<ViewPointer> hover) const;
+    void render3D(render::IRenderer& renderer, float aspect, std::optional<ViewPointer> hover) const;
     void clearSceneState();
     void bindPlayScene();
     void onPlayStarted(std::string message);

@@ -37,10 +37,8 @@ struct FittedViewport {
 [[nodiscard]] FittedViewport fitViewport(float availableWidth, float availableHeight);
 
 // Pixel rectangle in a sprite sheet covered by UV coordinates (V points up).
-[[nodiscard]] ScreenRect textureSourceRect(
-    const std::array<core::Vec2, 4>& coordinates,
-    int sheetWidth,
-    int sheetHeight);
+[[nodiscard]] ScreenRect textureSourceRect(const std::array<core::Vec2, 4>& coordinates, int sheetWidth,
+                                           int sheetHeight);
 
 // Maps the Y-up world (camera at CameraPosition, WorldWidth x WorldHeight
 // visible) onto a Y-down screen of the given pixel size.

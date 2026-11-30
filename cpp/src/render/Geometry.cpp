@@ -11,34 +11,22 @@ using core::Vec3;
 constexpr float AmbientLight = 0.4F;
 
 ColorVertex colorVertex(const Vec3 position, const core::Color color, const float light) {
-    return {
-        {position.x, position.y, position.z},
-        {color.r * light, color.g * light, color.b * light, color.a}};
+    return {{position.x, position.y, position.z}, {color.r * light, color.g * light, color.b * light, color.a}};
 }
 
 Vec3 axis(const int index) {
-    return index == 0 ? Vec3{1.0F, 0.0F, 0.0F}
-        : index == 1 ? Vec3{0.0F, 1.0F, 0.0F}
-        : Vec3{0.0F, 0.0F, 1.0F};
+    return index == 0 ? Vec3{1.0F, 0.0F, 0.0F} : index == 1 ? Vec3{0.0F, 1.0F, 0.0F} : Vec3{0.0F, 0.0F, 1.0F};
 }
 
 // One flat-shaded quad centered at `center`, spanned by `u` and `v`.
-void appendFace(
-    const MeshDraw& mesh,
-    const Vec3 center,
-    const Vec3 u,
-    const Vec3 v,
-    const Vec3 normal,
-    std::vector<ColorVertex>& vertices) {
+void appendFace(const MeshDraw& mesh, const Vec3 center, const Vec3 u, const Vec3 v, const Vec3 normal,
+                std::vector<ColorVertex>& vertices) {
     const float light = faceLight(core::transformDirection(mesh.model, normal));
     const std::array<Vec3, 4> corners{
-        core::transformPoint(mesh.model, center - u - v),
-        core::transformPoint(mesh.model, center + u - v),
-        core::transformPoint(mesh.model, center + u + v),
-        core::transformPoint(mesh.model, center - u + v)};
+        core::transformPoint(mesh.model, center - u - v), core::transformPoint(mesh.model, center + u - v),
+        core::transformPoint(mesh.model, center + u + v), core::transformPoint(mesh.model, center - u + v)};
     for (const int index : {0, 1, 2, 0, 2, 3}) {
-        vertices.push_back(
-            colorVertex(corners[static_cast<std::size_t>(index)], mesh.color, light));
+        vertices.push_back(colorVertex(corners[static_cast<std::size_t>(index)], mesh.color, light));
     }
 }
 
@@ -56,15 +44,13 @@ void appendSprite(const SpriteDraw& sprite, std::vector<SpriteVertex>& vertices)
     const float right = left + sprite.size.x;
     const float top = bottom + sprite.size.y;
     // Same corner order as the texture coordinates.
-    const std::array<core::Vec2, 4> corners{{
-        {right, top}, {right, bottom}, {left, bottom}, {left, top}}};
+    const std::array<core::Vec2, 4> corners{{{right, top}, {right, bottom}, {left, bottom}, {left, top}}};
     for (const int index : {0, 1, 2, 0, 2, 3}) {
         const auto corner = corners[static_cast<std::size_t>(index)];
         const auto coordinate = sprite.textureCoordinates[static_cast<std::size_t>(index)];
-        vertices.push_back({
-            {corner.x, corner.y, sprite.position.z},
-            {coordinate.x, 1.0F - coordinate.y},
-            {sprite.tint.r, sprite.tint.g, sprite.tint.b, sprite.tint.a}});
+        vertices.push_back({{corner.x, corner.y, sprite.position.z},
+                            {coordinate.x, 1.0F - coordinate.y},
+                            {sprite.tint.r, sprite.tint.g, sprite.tint.b, sprite.tint.a}});
     }
 }
 

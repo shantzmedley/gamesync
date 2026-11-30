@@ -14,11 +14,9 @@ public:
     [[nodiscard]] const std::filesystem::path& levelFile() const noexcept;
     [[nodiscard]] const std::filesystem::path& spriteSheet() const noexcept;
 
-    [[nodiscard]] std::filesystem::path resolveTexture(
-        const std::string& assetId,
-        const std::filesystem::path& serializedPath) const;
-    [[nodiscard]] std::string portableTexturePath(
-        const std::filesystem::path& resolvedPath) const;
+    [[nodiscard]] std::filesystem::path resolveTexture(const std::string& assetId,
+                                                       const std::filesystem::path& serializedPath) const;
+    [[nodiscard]] std::string portableTexturePath(const std::filesystem::path& resolvedPath) const;
 
 private:
     std::filesystem::path repositoryRoot_;

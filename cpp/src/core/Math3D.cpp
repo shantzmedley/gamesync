@@ -41,8 +41,7 @@ Mat4 operator*(const Mat4& a, const Mat4& b) {
         for (int row = 0; row < 4; ++row) {
             float sum = 0.0F;
             for (int k = 0; k < 4; ++k) {
-                sum += a.m[static_cast<std::size_t>(k * 4 + row)] *
-                    b.m[static_cast<std::size_t>(column * 4 + k)];
+                sum += a.m[static_cast<std::size_t>(k * 4 + row)] * b.m[static_cast<std::size_t>(column * 4 + k)];
             }
             result.m[static_cast<std::size_t>(column * 4 + row)] = sum;
         }
@@ -53,24 +52,16 @@ Mat4 operator*(const Mat4& a, const Mat4& b) {
 Mat4 transposed(const Mat4& matrix) {
     Mat4 result;
     for (std::size_t column = 0; column < 4; ++column) {
-        for (std::size_t row = 0; row < 4; ++row) {
-            result.m[column * 4 + row] = matrix.m[row * 4 + column];
-        }
+        for (std::size_t row = 0; row < 4; ++row) { result.m[column * 4 + row] = matrix.m[row * 4 + column]; }
     }
     return result;
 }
 
-float dot(const Vec3 a, const Vec3 b) {
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-}
+float dot(const Vec3 a, const Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 
-Vec3 cross(const Vec3 a, const Vec3 b) {
-    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
-}
+Vec3 cross(const Vec3 a, const Vec3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
 
-float length(const Vec3 value) {
-    return std::sqrt(dot(value, value));
-}
+float length(const Vec3 value) { return std::sqrt(dot(value, value)); }
 
 Vec3 normalize(const Vec3 value) {
     const float size = length(value);
@@ -83,18 +74,15 @@ Vec3 transformPoint(const Mat4& matrix, const Vec3 point) {
     const float y = m[1] * point.x + m[5] * point.y + m[9] * point.z + m[13];
     const float z = m[2] * point.x + m[6] * point.y + m[10] * point.z + m[14];
     const float w = m[3] * point.x + m[7] * point.y + m[11] * point.z + m[15];
-    if (w != 0.0F && w != 1.0F) {
-        return {x / w, y / w, z / w};
-    }
+    if (w != 0.0F && w != 1.0F) { return {x / w, y / w, z / w}; }
     return {x, y, z};
 }
 
 Vec3 transformDirection(const Mat4& matrix, const Vec3 direction) {
     const auto& m = matrix.m;
-    return {
-        m[0] * direction.x + m[4] * direction.y + m[8] * direction.z,
-        m[1] * direction.x + m[5] * direction.y + m[9] * direction.z,
-        m[2] * direction.x + m[6] * direction.y + m[10] * direction.z};
+    return {m[0] * direction.x + m[4] * direction.y + m[8] * direction.z,
+            m[1] * direction.x + m[5] * direction.y + m[9] * direction.z,
+            m[2] * direction.x + m[6] * direction.y + m[10] * direction.z};
 }
 
 Mat4 translation(const Vec3 offset) {
@@ -121,13 +109,8 @@ Mat4 composeTransform(const Vec3 position, const Vec3 rotationDegrees, const Vec
     return translation(position) * rotationEuler(rotationDegrees) * scaling(scale);
 }
 
-Mat4 orthographic(
-    const float left,
-    const float right,
-    const float bottom,
-    const float top,
-    const float nearPlane,
-    const float farPlane) {
+Mat4 orthographic(const float left, const float right, const float bottom, const float top, const float nearPlane,
+                  const float farPlane) {
     Mat4 result;
     result.m[0] = 2.0F / (right - left);
     result.m[5] = 2.0F / (top - bottom);
@@ -138,11 +121,7 @@ Mat4 orthographic(
     return result;
 }
 
-Mat4 perspective(
-    const float fovYDegrees,
-    const float aspect,
-    const float nearPlane,
-    const float farPlane) {
+Mat4 perspective(const float fovYDegrees, const float aspect, const float nearPlane, const float farPlane) {
     const float f = 1.0F / std::tan(fovYDegrees * DegreesToRadians * 0.5F);
     Mat4 result;
     result.m.fill(0.0F);
@@ -159,18 +138,13 @@ Mat4 lookAt(const Vec3 eye, const Vec3 target, const Vec3 up) {
     const Vec3 s = normalize(cross(f, up));
     const Vec3 u = cross(s, f);
     Mat4 result;
-    result.m = {
-        s.x, u.x, -f.x, 0.0F,
-        s.y, u.y, -f.y, 0.0F,
-        s.z, u.z, -f.z, 0.0F,
-        -dot(s, eye), -dot(u, eye), dot(f, eye), 1.0F};
+    result.m = {s.x, u.x, -f.x, 0.0F, s.y,          u.y,          -f.y,        0.0F,
+                s.z, u.z, -f.z, 0.0F, -dot(s, eye), -dot(u, eye), dot(f, eye), 1.0F};
     return result;
 }
 
 std::optional<float> intersectGround(const Ray& ray, const float planeY) {
-    if (std::abs(ray.direction.y) < 1.0e-6F) {
-        return std::nullopt;
-    }
+    if (std::abs(ray.direction.y) < 1.0e-6F) { return std::nullopt; }
     const float distance = (planeY - ray.origin.y) / ray.direction.y;
     return distance >= 0.0F ? std::optional<float>{distance} : std::nullopt;
 }
@@ -184,21 +158,15 @@ std::optional<float> intersectBox(const Ray& ray, const Vec3 minimum, const Vec3
     const float high[3] = {maximum.x, maximum.y, maximum.z};
     for (int axis = 0; axis < 3; ++axis) {
         if (std::abs(direction[axis]) < 1.0e-6F) {
-            if (origin[axis] < low[axis] || origin[axis] > high[axis]) {
-                return std::nullopt;
-            }
+            if (origin[axis] < low[axis] || origin[axis] > high[axis]) { return std::nullopt; }
             continue;
         }
         float first = (low[axis] - origin[axis]) / direction[axis];
         float second = (high[axis] - origin[axis]) / direction[axis];
-        if (first > second) {
-            std::swap(first, second);
-        }
+        if (first > second) { std::swap(first, second); }
         nearest = std::max(nearest, first);
         farthest = std::min(farthest, second);
-        if (nearest > farthest) {
-            return std::nullopt;
-        }
+        if (nearest > farthest) { return std::nullopt; }
     }
     return nearest;
 }
@@ -206,10 +174,7 @@ std::optional<float> intersectBox(const Ray& ray, const Vec3 minimum, const Vec3
 CameraFrame orbitCameraFrame(const OrbitCamera& camera) {
     const float yaw = camera.yawDegrees * DegreesToRadians;
     const float pitch = camera.pitchDegrees * DegreesToRadians;
-    const Vec3 offset{
-        std::cos(pitch) * std::sin(yaw),
-        std::sin(pitch),
-        std::cos(pitch) * std::cos(yaw)};
+    const Vec3 offset{std::cos(pitch) * std::sin(yaw), std::sin(pitch), std::cos(pitch) * std::cos(yaw)};
     CameraFrame frame;
     frame.eye = camera.target + offset * camera.distance;
     frame.forward = normalize(camera.target - frame.eye);
@@ -221,22 +186,14 @@ CameraFrame orbitCameraFrame(const OrbitCamera& camera) {
 Mat4 orbitViewProjection(const OrbitCamera& camera, const float aspect) {
     const auto frame = orbitCameraFrame(camera);
     return perspective(CameraFovYDegrees, aspect, CameraNearPlane, CameraFarPlane) *
-        lookAt(frame.eye, camera.target, frame.up);
+           lookAt(frame.eye, camera.target, frame.up);
 }
 
-Ray orbitPickRay(
-    const OrbitCamera& camera,
-    const float aspect,
-    const float ndcX,
-    const float ndcY) {
+Ray orbitPickRay(const OrbitCamera& camera, const float aspect, const float ndcX, const float ndcY) {
     const auto frame = orbitCameraFrame(camera);
     const float halfHeight = std::tan(CameraFovYDegrees * DegreesToRadians * 0.5F);
-    return {
-        frame.eye,
-        normalize(
-            frame.forward +
-            frame.right * (ndcX * halfHeight * aspect) +
-            frame.up * (ndcY * halfHeight))};
+    return {frame.eye,
+            normalize(frame.forward + frame.right * (ndcX * halfHeight * aspect) + frame.up * (ndcY * halfHeight))};
 }
 
 } // namespace mario::core

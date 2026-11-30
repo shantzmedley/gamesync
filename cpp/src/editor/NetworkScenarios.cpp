@@ -15,22 +15,14 @@ public:
 };
 
 void require(const bool condition, const std::string& message) {
-    if (!condition) {
-        throw ScenarioFailure(message);
-    }
+    if (!condition) { throw ScenarioFailure(message); }
 }
 
-std::optional<float> entityX(
-    const EditorPlayIntegration& integration,
-    const std::uint32_t id) {
+std::optional<float> entityX(const EditorPlayIntegration& integration, const std::uint32_t id) {
     const auto snapshot = integration.latestSnapshot();
-    if (!snapshot) {
-        return std::nullopt;
-    }
+    if (!snapshot) { return std::nullopt; }
     for (const auto& entity : snapshot->entities) {
-        if (entity.id == id) {
-            return entity.x;
-        }
+        if (entity.id == id) { return entity.x; }
     }
     return std::nullopt;
 }
@@ -44,25 +36,20 @@ template <typename Pump, typename Predicate>
 bool pumpUntil(const ScenarioOptions& options, Pump&& pump, Predicate&& predicate) {
     for (int index = 0; index < options.maxPumps && !predicate(); ++index) {
         pump();
-        if (options.idle) {
-            options.idle();
-        }
+        if (options.idle) { options.idle(); }
     }
     return predicate();
 }
 
 PlaySceneBinding activeSceneBinding(const core::Level& level) {
-    return {
-        static_cast<std::uint32_t>(level.activeSceneId()),
-        level.activeScene().kind == core::SceneKind::ThreeD ? PlayPlane::XZ : PlayPlane::XY};
+    return {static_cast<std::uint32_t>(level.activeSceneId()),
+            level.activeScene().kind == core::SceneKind::ThreeD ? PlayPlane::XZ : PlayPlane::XY};
 }
 
 } // namespace
 
-ScenarioResult runLoopbackScenario(
-    const core::Level& level,
-    const SessionFactory& factory,
-    const ScenarioOptions& options) {
+ScenarioResult runLoopbackScenario(const core::Level& level, const SessionFactory& factory,
+                                   const ScenarioOptions& options) {
     try {
         EditorPlayIntegration integration{factory()};
         integration.setLocalScene(activeSceneBinding(level));
@@ -70,35 +57,30 @@ ScenarioResult runLoopbackScenario(
         require(integration.startLocalHost(error), "Play failed to start: " + error);
 
         const auto pump = [&] { integration.pump(options.deltaSeconds); };
-        require(
-            pumpUntil(options, pump, [&] { return localX(integration).has_value(); }),
-            "local player was never assigned: " + integration.status());
+        require(pumpUntil(options, pump, [&] { return localX(integration).has_value(); }),
+                "local player was never assigned: " + integration.status());
         const float initialX = *localX(integration);
 
         ViewportInputState right;
         right.hovered = true;
         right.moveRight = true;
-        require(
-            pumpUntil(
-                options,
-                [&] {
-                    integration.submitViewportInput(right);
-                    pump();
-                },
-                [&] { return localX(integration).value_or(initialX) > initialX; }),
-            "right input did not move the authoritative player");
+        require(pumpUntil(
+                    options,
+                    [&] {
+                        integration.submitViewportInput(right);
+                        pump();
+                    },
+                    [&] { return localX(integration).value_or(initialX) > initialX; }),
+                "right input did not move the authoritative player");
 
         ViewportInputState released;
         released.hovered = true;
         integration.submitViewportInput(released);
         pump();
         const float releaseX = *localX(integration);
-        for (int index = 0; index < 8; ++index) {
-            pump();
-        }
-        require(
-            std::abs(localX(integration).value_or(releaseX) - releaseX) < 0.001F,
-            "authoritative player continued moving after input release");
+        for (int index = 0; index < 8; ++index) { pump(); }
+        require(std::abs(localX(integration).value_or(releaseX) - releaseX) < 0.001F,
+                "authoritative player continued moving after input release");
 
         integration.stop();
         integration.stop();
@@ -109,10 +91,8 @@ ScenarioResult runLoopbackScenario(
     }
 }
 
-ScenarioResult runTwoPlayerScenario(
-    const core::Level& level,
-    const SessionFactory& factory,
-    const ScenarioOptions& options) {
+ScenarioResult runTwoPlayerScenario(const core::Level& level, const SessionFactory& factory,
+                                    const ScenarioOptions& options) {
     try {
         EditorPlayIntegration host{factory()};
         EditorPlayIntegration client{factory()};
@@ -132,12 +112,10 @@ ScenarioResult runTwoPlayerScenario(
         const auto bothSeeTwo = [&] {
             const auto a = host.latestSnapshot();
             const auto b = client.latestSnapshot();
-            return host.localPlayerId() && client.localPlayerId() &&
-                a && b && a->entities.size() == 2 && b->entities.size() == 2;
+            return host.localPlayerId() && client.localPlayerId() && a && b && a->entities.size() == 2 &&
+                   b->entities.size() == 2;
         };
-        require(
-            pumpUntil(options, pumpBoth, bothSeeTwo),
-            "host and client did not both see two players");
+        require(pumpUntil(options, pumpBoth, bothSeeTwo), "host and client did not both see two players");
 
         const auto clientId = *client.localPlayerId();
         const auto startX = entityX(host, clientId);
@@ -146,22 +124,18 @@ ScenarioResult runTwoPlayerScenario(
         ViewportInputState right;
         right.focused = true;
         right.moveRight = true;
-        require(
-            pumpUntil(
-                options,
-                [&] {
-                    client.submitViewportInput(right);
-                    pumpBoth();
-                },
-                [&] { return entityX(host, clientId).value_or(*startX) > *startX + 1.0F; }),
-            "client movement did not reach the host");
+        require(pumpUntil(
+                    options,
+                    [&] {
+                        client.submitViewportInput(right);
+                        pumpBoth();
+                    },
+                    [&] { return entityX(host, clientId).value_or(*startX) > *startX + 1.0F; }),
+                "client movement did not reach the host");
 
         client.stop();
         host.stop();
-        return {
-            true,
-            "Mario two-player smoke passed (port " + std::to_string(*port) + ")"
-        };
+        return {true, "Mario two-player smoke passed (port " + std::to_string(*port) + ")"};
     } catch (const std::exception& error) {
         return {false, std::string("Mario two-player smoke failed: ") + error.what()};
     }

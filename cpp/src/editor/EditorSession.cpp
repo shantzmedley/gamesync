@@ -26,11 +26,7 @@ constexpr Color LocalPlayerColor{1.0F, 1.0F, 1.0F, 1.0F};
 constexpr float GroundExtent = 640.0F;
 constexpr float DegreesToRadians = 3.14159265358979323846F / 180.0F;
 
-void drawRectangle(
-    render::IRenderer& renderer,
-    const Vec2 position,
-    const Vec2 size,
-    const Color color) {
+void drawRectangle(render::IRenderer& renderer, const Vec2 position, const Vec2 size, const Color color) {
     const Vec3 a{position.x, position.y, 0.0F};
     const Vec3 b{position.x + size.x, position.y, 0.0F};
     const Vec3 c{position.x + size.x, position.y + size.y, 0.0F};
@@ -45,17 +41,13 @@ void drawRectangle(
 void drawWireBox(render::IRenderer& renderer, const core::Mat4& model, const Color color) {
     std::array<Vec3, 8> corners;
     for (std::size_t index = 0; index < corners.size(); ++index) {
-        corners[index] = core::transformPoint(
-            model,
-            {(index & 1U) != 0 ? 0.5F : -0.5F,
-             (index & 2U) != 0 ? 0.5F : -0.5F,
-             (index & 4U) != 0 ? 0.5F : -0.5F});
+        corners[index] =
+            core::transformPoint(model, {(index & 1U) != 0 ? 0.5F : -0.5F, (index & 2U) != 0 ? 0.5F : -0.5F,
+                                         (index & 4U) != 0 ? 0.5F : -0.5F});
     }
     for (std::size_t index = 0; index < corners.size(); ++index) {
         for (const std::size_t bit : {std::size_t{1}, std::size_t{2}, std::size_t{4}}) {
-            if ((index & bit) == 0) {
-                renderer.drawLine({corners[index], corners[index | bit], color});
-            }
+            if ((index & bit) == 0) { renderer.drawLine({corners[index], corners[index | bit], color}); }
         }
     }
 }
@@ -66,30 +58,22 @@ core::Mat4 meshModel(const RenderMesh& mesh, const float inflate = 1.0F) {
 
 } // namespace
 
-float snapToGrid(const float value) {
-    return std::floor(value / GridSize) * GridSize;
-}
+float snapToGrid(const float value) { return std::floor(value / GridSize) * GridSize; }
 
 Vec3 meshPlacementPosition(const core::MeshShape shape, const Vec3 ground) {
     if (shape == core::MeshShape::Cube) {
         const float half = GridSize * 0.5F;
         return {snapToGrid(ground.x) + half, half, snapToGrid(ground.z) + half};
     }
-    return {
-        snapToGrid(ground.x + GridSize * 0.5F),
-        0.0F,
-        snapToGrid(ground.z + GridSize * 0.5F)};
+    return {snapToGrid(ground.x + GridSize * 0.5F), 0.0F, snapToGrid(ground.z + GridSize * 0.5F)};
 }
 
 Vec2 pointerToWorld2D(const ViewPointer pointer) {
-    return {
-        CameraPosition.x + (std::clamp(pointer.x, -1.0F, 1.0F) + 1.0F) * 0.5F * WorldWidth,
-        CameraPosition.y + (std::clamp(pointer.y, -1.0F, 1.0F) + 1.0F) * 0.5F * WorldHeight};
+    return {CameraPosition.x + (std::clamp(pointer.x, -1.0F, 1.0F) + 1.0F) * 0.5F * WorldWidth,
+            CameraPosition.y + (std::clamp(pointer.y, -1.0F, 1.0F) + 1.0F) * 0.5F * WorldHeight};
 }
 
-EditorSession::EditorSession(
-    std::unique_ptr<core::ILevelStore> store,
-    std::unique_ptr<INetworkPlaySession> playSession)
+EditorSession::EditorSession(std::unique_ptr<core::ILevelStore> store, std::unique_ptr<INetworkPlaySession> playSession)
     : store_(std::move(store)),
       play_(std::move(playSession)) {}
 
@@ -98,16 +82,12 @@ bool EditorSession::loadLevel() {
         level_ = store_->load();
         levelLoaded_ = true;
         clearSceneState();
-        if (!world().objects().empty()) {
-            selected_ = world().objects().front().id;
-        }
+        if (!world().objects().empty()) { selected_ = world().objects().front().id; }
         bindPlayScene();
         std::size_t objectCount = 0;
-        for (const auto& scene : level_.scenes()) {
-            objectCount += scene.world.objects().size();
-        }
-        status_ = "Loaded " + std::to_string(objectCount) + " objects in " +
-            std::to_string(level_.scenes().size()) + " scene(s)";
+        for (const auto& scene : level_.scenes()) { objectCount += scene.world.objects().size(); }
+        status_ = "Loaded " + std::to_string(objectCount) + " objects in " + std::to_string(level_.scenes().size()) +
+                  " scene(s)";
         return true;
     } catch (const std::exception& error) {
         levelLoaded_ = false;
@@ -131,33 +111,19 @@ bool EditorSession::save(const std::string& successMessage) {
     }
 }
 
-bool EditorSession::levelLoaded() const noexcept {
-    return levelLoaded_;
-}
+bool EditorSession::levelLoaded() const noexcept { return levelLoaded_; }
 
-const core::Level& EditorSession::level() const noexcept {
-    return level_;
-}
+const core::Level& EditorSession::level() const noexcept { return level_; }
 
-const core::ProjectPaths& EditorSession::paths() const noexcept {
-    return store_->paths();
-}
+const core::ProjectPaths& EditorSession::paths() const noexcept { return store_->paths(); }
 
-const core::Scene& EditorSession::activeScene() const noexcept {
-    return level_.activeScene();
-}
+const core::Scene& EditorSession::activeScene() const noexcept { return level_.activeScene(); }
 
-bool EditorSession::is3D() const noexcept {
-    return level_.activeScene().kind == core::SceneKind::ThreeD;
-}
+bool EditorSession::is3D() const noexcept { return level_.activeScene().kind == core::SceneKind::ThreeD; }
 
-core::World& EditorSession::world() noexcept {
-    return level_.activeScene().world;
-}
+core::World& EditorSession::world() noexcept { return level_.activeScene().world; }
 
-const core::World& EditorSession::world() const noexcept {
-    return level_.activeScene().world;
-}
+const core::World& EditorSession::world() const noexcept { return level_.activeScene().world; }
 
 void EditorSession::clearSceneState() {
     selected_.reset();
@@ -166,36 +132,26 @@ void EditorSession::clearSceneState() {
 }
 
 void EditorSession::bindPlayScene() {
-    play_.setLocalScene({
-        static_cast<std::uint32_t>(level_.activeSceneId()),
-        is3D() ? PlayPlane::XZ : PlayPlane::XY});
+    play_.setLocalScene({static_cast<std::uint32_t>(level_.activeSceneId()), is3D() ? PlayPlane::XZ : PlayPlane::XY});
 }
 
 core::Scene* EditorSession::addScene(const std::string& name, const core::SceneKind kind) {
-    if (!levelLoaded_ || editingLocked()) {
-        return nullptr;
-    }
-    auto& scene = level_.addScene(
-        name.empty() ? "Scene " + std::to_string(level_.scenes().size() + 1) : name,
-        kind);
+    if (!levelLoaded_ || editingLocked()) { return nullptr; }
+    auto& scene = level_.addScene(name.empty() ? "Scene " + std::to_string(level_.scenes().size() + 1) : name, kind);
     const auto id = scene.id;
     static_cast<void>(level_.setActiveScene(id));
     clearSceneState();
     bindPlayScene();
-    status_ = std::string("Added ") + (kind == core::SceneKind::ThreeD ? "3D" : "2D") +
-        " scene '" + level_.activeScene().name + "'";
+    status_ = std::string("Added ") + (kind == core::SceneKind::ThreeD ? "3D" : "2D") + " scene '" +
+              level_.activeScene().name + "'";
     return level_.find(id);
 }
 
 bool EditorSession::removeScene(const StableId id) {
-    if (!levelLoaded_ || editingLocked()) {
-        return false;
-    }
+    if (!levelLoaded_ || editingLocked()) { return false; }
     const bool wasActive = id == level_.activeSceneId();
     if (!level_.removeScene(id)) {
-        status_ = level_.scenes().size() <= 1
-            ? "A level needs at least one scene"
-            : "Scene not found";
+        status_ = level_.scenes().size() <= 1 ? "A level needs at least one scene" : "Scene not found";
         return false;
     }
     if (wasActive) {
@@ -207,50 +163,32 @@ bool EditorSession::removeScene(const StableId id) {
 }
 
 bool EditorSession::switchScene(const StableId id) {
-    if (id == level_.activeSceneId()) {
-        return true;
-    }
-    if (!level_.setActiveScene(id)) {
-        return false;
-    }
+    if (id == level_.activeSceneId()) { return true; }
+    if (!level_.setActiveScene(id)) { return false; }
     clearSceneState();
     bindPlayScene();
     status_ = "Switched to scene '" + level_.activeScene().name + "'";
     return true;
 }
 
-const std::string& EditorSession::status() const noexcept {
-    return status_;
-}
+const std::string& EditorSession::status() const noexcept { return status_; }
 
-void EditorSession::setStatus(std::string message) {
-    status_ = std::move(message);
-}
+void EditorSession::setStatus(std::string message) { status_ = std::move(message); }
 
-std::optional<StableId> EditorSession::selectedId() const noexcept {
-    return selected_;
-}
+std::optional<StableId> EditorSession::selectedId() const noexcept { return selected_; }
 
-GameObject* EditorSession::selectedObject() {
-    return selected_ ? world().find(*selected_) : nullptr;
-}
+GameObject* EditorSession::selectedObject() { return selected_ ? world().find(*selected_) : nullptr; }
 
 bool EditorSession::selectAt(const Vec2 worldPosition) {
     const GameObject* best = nullptr;
     for (const auto& object : world().objects()) {
-        if (object.spriteRenderer() == nullptr) {
-            continue;
-        }
+        if (object.spriteRenderer() == nullptr) { continue; }
         const auto& position = object.transform.position;
         const auto& scale = object.transform.scale;
-        const bool inside =
-            worldPosition.x >= position.x && worldPosition.x <= position.x + scale.x &&
-            worldPosition.y >= position.y && worldPosition.y <= position.y + scale.y;
-        if (!inside) {
-            continue;
-        }
-        if (best == nullptr ||
-            object.zIndex > best->zIndex ||
+        const bool inside = worldPosition.x >= position.x && worldPosition.x <= position.x + scale.x &&
+                            worldPosition.y >= position.y && worldPosition.y <= position.y + scale.y;
+        if (!inside) { continue; }
+        if (best == nullptr || object.zIndex > best->zIndex ||
             (object.zIndex == best->zIndex && object.id > best->id)) {
             best = &object;
         }
@@ -269,19 +207,14 @@ bool EditorSession::selectWithRay(const core::Ray& ray) {
     const GameObject* best = nullptr;
     float bestDistance = 0.0F;
     for (const auto& object : world().objects()) {
-        if (object.meshRenderer() == nullptr) {
-            continue;
-        }
+        if (object.meshRenderer() == nullptr) { continue; }
         // Test in the mesh's local frame so rotated meshes pick correctly.
         const auto inverseRotation = core::transposed(core::rotationEuler(object.transform.rotation));
-        const core::Ray local{
-            core::transformDirection(inverseRotation, ray.origin - object.transform.position),
-            core::transformDirection(inverseRotation, ray.direction)};
+        const core::Ray local{core::transformDirection(inverseRotation, ray.origin - object.transform.position),
+                              core::transformDirection(inverseRotation, ray.direction)};
         const auto& scale = object.transform.scale;
-        const Vec3 half{
-            std::max(std::abs(scale.x) * 0.5F, 0.5F),
-            std::max(std::abs(scale.y) * 0.5F, 0.5F),
-            std::max(std::abs(scale.z) * 0.5F, 0.5F)};
+        const Vec3 half{std::max(std::abs(scale.x) * 0.5F, 0.5F), std::max(std::abs(scale.y) * 0.5F, 0.5F),
+                        std::max(std::abs(scale.z) * 0.5F, 0.5F)};
         const auto distance = core::intersectBox(local, half * -1.0F, half);
         if (distance && (best == nullptr || *distance < bestDistance)) {
             best = &object;
@@ -299,39 +232,27 @@ bool EditorSession::selectWithRay(const core::Ray& ray) {
 }
 
 bool EditorSession::deleteSelected() {
-    if (!selected_ || editingLocked() || !world().removeObject(*selected_)) {
-        return false;
-    }
+    if (!selected_ || editingLocked() || !world().removeObject(*selected_)) { return false; }
     status_ = "Deleted object " + std::to_string(*selected_);
     selected_.reset();
     return true;
 }
 
-bool EditorSession::editingLocked() const noexcept {
-    return play_.running();
-}
+bool EditorSession::editingLocked() const noexcept { return play_.running(); }
 
 void EditorSession::beginPlacement(const std::size_t tileIndex) {
-    if (tileIndex >= core::PaletteTileCount || editingLocked() || is3D()) {
-        return;
-    }
+    if (tileIndex >= core::PaletteTileCount || editingLocked() || is3D()) { return; }
     pendingMesh_.reset();
     pendingTile_ = tileIndex;
     status_ = "Tile " + std::to_string(tileIndex) + " selected; click the viewport to place";
 }
 
-std::optional<std::size_t> EditorSession::pendingTile() const noexcept {
-    return pendingTile_;
-}
+std::optional<std::size_t> EditorSession::pendingTile() const noexcept { return pendingTile_; }
 
 GameObject* EditorSession::placeAt(const Vec2 worldPosition) {
-    if (!pendingTile_ || !levelLoaded_ || editingLocked() || is3D()) {
-        return nullptr;
-    }
-    auto& placed = world().createSpriteObject(
-        *pendingTile_,
-        {snapToGrid(worldPosition.x), snapToGrid(worldPosition.y)},
-        store_->paths().spriteSheet());
+    if (!pendingTile_ || !levelLoaded_ || editingLocked() || is3D()) { return nullptr; }
+    auto& placed = world().createSpriteObject(*pendingTile_, {snapToGrid(worldPosition.x), snapToGrid(worldPosition.y)},
+                                              store_->paths().spriteSheet());
     selected_ = placed.id;
     pendingTile_.reset();
     status_ = "Placed object " + std::to_string(placed.id) + " on the 32-unit grid";
@@ -349,25 +270,17 @@ void EditorSession::clickAt(const Vec2 worldPosition) {
 }
 
 void EditorSession::beginMeshPlacement(const core::MeshShape shape) {
-    if (editingLocked() || !is3D()) {
-        return;
-    }
+    if (editingLocked() || !is3D()) { return; }
     pendingTile_.reset();
     pendingMesh_ = shape;
-    status_ = std::string(shape == core::MeshShape::Cube ? "Cube" : "Plane") +
-        " selected; click the ground to place";
+    status_ = std::string(shape == core::MeshShape::Cube ? "Cube" : "Plane") + " selected; click the ground to place";
 }
 
-std::optional<core::MeshShape> EditorSession::pendingMesh() const noexcept {
-    return pendingMesh_;
-}
+std::optional<core::MeshShape> EditorSession::pendingMesh() const noexcept { return pendingMesh_; }
 
 GameObject* EditorSession::placeMeshAt(const Vec3 groundPosition) {
-    if (!pendingMesh_ || !levelLoaded_ || editingLocked() || !is3D()) {
-        return nullptr;
-    }
-    auto& placed = world().createMeshObject(
-        *pendingMesh_, meshPlacementPosition(*pendingMesh_, groundPosition));
+    if (!pendingMesh_ || !levelLoaded_ || editingLocked() || !is3D()) { return nullptr; }
+    auto& placed = world().createMeshObject(*pendingMesh_, meshPlacementPosition(*pendingMesh_, groundPosition));
     selected_ = placed.id;
     pendingMesh_.reset();
     status_ = "Placed " + placed.name + " " + std::to_string(placed.id);
@@ -415,18 +328,14 @@ void EditorSession::orbitCamera(const float yawDeltaDegrees, const float pitchDe
 }
 
 void EditorSession::zoomCamera(const float factor) {
-    if (!std::isfinite(factor) || factor <= 0.0F) {
-        return;
-    }
+    if (!std::isfinite(factor) || factor <= 0.0F) { return; }
     auto& camera = level_.activeScene().camera;
     camera.distance = std::clamp(camera.distance * factor, 100.0F, 4000.0F);
 }
 
 core::Movement* EditorSession::addMovementToSelected() {
     auto* object = selectedObject();
-    if (object == nullptr || editingLocked()) {
-        return nullptr;
-    }
+    if (object == nullptr || editingLocked()) { return nullptr; }
     auto& movement = world().addMovement(*object);
     status_ = "Added movement to object " + std::to_string(object->id);
     return &movement;
@@ -434,36 +343,24 @@ core::Movement* EditorSession::addMovementToSelected() {
 
 bool EditorSession::removeMovementFromSelected() {
     auto* object = selectedObject();
-    if (object == nullptr || editingLocked() || !world().removeMovement(*object)) {
-        return false;
-    }
+    if (object == nullptr || editingLocked() || !world().removeMovement(*object)) { return false; }
     status_ = "Removed movement";
     return true;
 }
 
 void EditorSession::setPlayerTile(const std::size_t tileIndex) {
-    if (editingLocked() || tileIndex >= core::PaletteTileCount) {
-        return;
-    }
+    if (editingLocked() || tileIndex >= core::PaletteTileCount) { return; }
     world().setPlayerTile(tileIndex);
     status_ = "Player sprite set to tile " + std::to_string(tileIndex);
 }
 
-bool EditorSession::playAvailable() const noexcept {
-    return play_.available();
-}
+bool EditorSession::playAvailable() const noexcept { return play_.available(); }
 
-bool EditorSession::playing() const noexcept {
-    return play_.running();
-}
+bool EditorSession::playing() const noexcept { return play_.running(); }
 
-bool EditorSession::canStartPlay() const noexcept {
-    return levelLoaded_ && play_.available() && !play_.running();
-}
+bool EditorSession::canStartPlay() const noexcept { return levelLoaded_ && play_.available() && !play_.running(); }
 
-bool EditorSession::playReplicatesScenes() const noexcept {
-    return play_.replicatesScenes();
-}
+bool EditorSession::playReplicatesScenes() const noexcept { return play_.replicatesScenes(); }
 
 void EditorSession::onPlayStarted(std::string message) {
     pendingTile_.reset();
@@ -477,9 +374,7 @@ void EditorSession::reportStartFailure(const std::string& error, const char* fal
 }
 
 bool EditorSession::startLocalPlay() {
-    if (!canStartPlay()) {
-        return false;
-    }
+    if (!canStartPlay()) { return false; }
     bindPlayScene();
     std::string error;
     if (!play_.startLocalHost(error)) {
@@ -491,25 +386,20 @@ bool EditorSession::startLocalPlay() {
 }
 
 bool EditorSession::startHost(const std::uint16_t port) {
-    if (!canStartPlay()) {
-        return false;
-    }
+    if (!canStartPlay()) { return false; }
     bindPlayScene();
     std::string error;
     if (!play_.startLocalHost(error, port)) {
         reportStartFailure(error, "Unable to host");
         return false;
     }
-    onPlayStarted(
-        "Hosting on port " + std::to_string(play_.boundPort().value_or(port)) +
-        "; waiting for another player to join");
+    onPlayStarted("Hosting on port " + std::to_string(play_.boundPort().value_or(port)) +
+                  "; waiting for another player to join");
     return true;
 }
 
 bool EditorSession::startJoin(const std::string& host, const std::uint16_t port) {
-    if (!canStartPlay()) {
-        return false;
-    }
+    if (!canStartPlay()) { return false; }
     bindPlayScene();
     std::string error;
     if (!play_.startClient(host, port, error)) {
@@ -527,42 +417,29 @@ void EditorSession::stopPlay() {
 
 void EditorSession::update(const float deltaSeconds) {
     play_.pump(deltaSeconds);
-    if (play_.running()) {
-        playElapsed_ += deltaSeconds;
-    }
+    if (play_.running()) { playElapsed_ += deltaSeconds; }
     for (const auto& event : play_.drainEvents()) {
-        if (!event.message.empty()) {
-            status_ = event.message;
-        }
+        if (!event.message.empty()) { status_ = event.message; }
     }
 }
 
 void EditorSession::submitInput(const ViewportInputState& input) {
-    if (!play_.running()) {
-        return;
-    }
+    if (!play_.running()) { return; }
     auto direction = normalizedViewportInput(input, true);
     if (is3D()) {
         // Make movement relative to where the camera is looking.
         const float yaw = activeScene().camera.yawDegrees * DegreesToRadians;
-        direction = {
-            direction.x * std::cos(yaw) - direction.y * std::sin(yaw),
-            direction.x * std::sin(yaw) + direction.y * std::cos(yaw)};
+        direction = {direction.x * std::cos(yaw) - direction.y * std::sin(yaw),
+                     direction.x * std::sin(yaw) + direction.y * std::cos(yaw)};
     }
     play_.submitInput(direction);
 }
 
-double EditorSession::playElapsedSeconds() const noexcept {
-    return playElapsed_;
-}
+double EditorSession::playElapsedSeconds() const noexcept { return playElapsed_; }
 
-PlaySessionState EditorSession::playState() const {
-    return play_.state();
-}
+PlaySessionState EditorSession::playState() const { return play_.state(); }
 
-std::string EditorSession::playStatus() const {
-    return play_.status();
-}
+std::string EditorSession::playStatus() const { return play_.status(); }
 
 bool EditorSession::handleEscape() {
     if (play_.running()) {
@@ -573,16 +450,13 @@ bool EditorSession::handleEscape() {
     return true;
 }
 
-std::vector<RenderSprite> EditorSession::renderSprites(
-    const std::optional<Vec2> hoverWorld) const {
+std::vector<RenderSprite> EditorSession::renderSprites(const std::optional<Vec2> hoverWorld) const {
     std::vector<RenderSprite> sprites;
     sprites.reserve(world().objects().size() + 1);
     const bool running = play_.running();
     for (const auto& object : world().objects()) {
         const auto* renderer = object.spriteRenderer();
-        if (renderer == nullptr) {
-            continue;
-        }
+        if (renderer == nullptr) { continue; }
         RenderSprite sprite;
         sprite.id = object.id;
         sprite.position = object.transform.position.xy();
@@ -601,15 +475,10 @@ std::vector<RenderSprite> EditorSession::renderSprites(
         }
         sprites.push_back(sprite);
     }
-    std::stable_sort(
-        sprites.begin(),
-        sprites.end(),
-        [](const RenderSprite& left, const RenderSprite& right) {
-            if (left.zIndex != right.zIndex) {
-                return left.zIndex < right.zIndex;
-            }
-            return left.id < right.id;
-        });
+    std::stable_sort(sprites.begin(), sprites.end(), [](const RenderSprite& left, const RenderSprite& right) {
+        if (left.zIndex != right.zIndex) { return left.zIndex < right.zIndex; }
+        return left.id < right.id;
+    });
 
     if (pendingTile_ && hoverWorld) {
         RenderSprite preview;
@@ -622,16 +491,13 @@ std::vector<RenderSprite> EditorSession::renderSprites(
     return sprites;
 }
 
-std::vector<RenderMesh> EditorSession::renderMeshes(
-    const std::optional<Vec3> hoverGround) const {
+std::vector<RenderMesh> EditorSession::renderMeshes(const std::optional<Vec3> hoverGround) const {
     std::vector<RenderMesh> meshes;
     meshes.reserve(world().objects().size() + 1);
     const bool running = play_.running();
     for (const auto& object : world().objects()) {
         const auto* renderer = object.meshRenderer();
-        if (renderer == nullptr) {
-            continue;
-        }
+        if (renderer == nullptr) { continue; }
         RenderMesh mesh;
         mesh.id = object.id;
         mesh.shape = renderer->shape;
@@ -666,38 +532,27 @@ std::vector<RenderMesh> EditorSession::renderMeshes(
 
 std::vector<RenderPlayer> EditorSession::renderPlayers() const {
     std::vector<RenderPlayer> players;
-    if (!play_.running()) {
-        return players;
-    }
+    if (!play_.running()) { return players; }
     const auto sceneId = static_cast<std::uint32_t>(level_.activeSceneId());
     const auto coordinates = core::spriteCoordinatesForTile(world().playerTile());
     for (const auto& proxy : play_.runtimePlayers()) {
-        if (proxy.sceneId != 0 && proxy.sceneId != sceneId) {
-            continue;
-        }
+        if (proxy.sceneId != 0 && proxy.sceneId != sceneId) { continue; }
         RenderPlayer player;
         player.id = proxy.id;
         player.position = {proxy.x, proxy.y, proxy.z};
         player.size = proxy.size;
         player.local = proxy.local;
         player.textureCoordinates = coordinates;
-        player.color = {
-            static_cast<float>(proxy.red) / 255.0F,
-            static_cast<float>(proxy.green) / 255.0F,
-            static_cast<float>(proxy.blue) / 255.0F,
-            1.0F};
-        if (!proxy.local) {
-            player.tint = player.color;
-        }
+        player.color = {static_cast<float>(proxy.red) / 255.0F, static_cast<float>(proxy.green) / 255.0F,
+                        static_cast<float>(proxy.blue) / 255.0F, 1.0F};
+        if (!proxy.local) { player.tint = player.color; }
         players.push_back(player);
     }
     return players;
 }
 
-void EditorSession::render(
-    render::IRenderer& renderer,
-    const float aspect,
-    const std::optional<ViewPointer> hover) const {
+void EditorSession::render(render::IRenderer& renderer, const float aspect,
+                           const std::optional<ViewPointer> hover) const {
     if (is3D()) {
         render3D(renderer, aspect, hover);
     } else {
@@ -705,17 +560,10 @@ void EditorSession::render(
     }
 }
 
-void EditorSession::render2D(
-    render::IRenderer& renderer,
-    const std::optional<ViewPointer> hover) const {
+void EditorSession::render2D(render::IRenderer& renderer, const std::optional<ViewPointer> hover) const {
     render::SceneCamera camera;
-    camera.viewProjection = core::orthographic(
-        CameraPosition.x,
-        CameraPosition.x + WorldWidth,
-        CameraPosition.y,
-        CameraPosition.y + WorldHeight,
-        -1.0F,
-        1.0F);
+    camera.viewProjection = core::orthographic(CameraPosition.x, CameraPosition.x + WorldWidth, CameraPosition.y,
+                                               CameraPosition.y + WorldHeight, -1.0F, 1.0F);
     renderer.beginScene(camera);
 
     const float right = CameraPosition.x + WorldWidth;
@@ -728,12 +576,9 @@ void EditorSession::render2D(
     }
 
     const bool running = play_.running();
-    const auto hoverWorld = hover
-        ? std::optional<Vec2>{pointerToWorld2D(*hover)}
-        : std::nullopt;
+    const auto hoverWorld = hover ? std::optional<Vec2>{pointerToWorld2D(*hover)} : std::nullopt;
     for (const auto& sprite : renderSprites(hoverWorld)) {
-        renderer.drawSprite({
-            Vec3{sprite.position}, sprite.size, sprite.textureCoordinates, sprite.tint});
+        renderer.drawSprite({Vec3{sprite.position}, sprite.size, sprite.textureCoordinates, sprite.tint});
         if (sprite.selected) {
             drawRectangle(renderer, sprite.position, sprite.size, SelectionColor);
         } else if (sprite.hasMovement && !running) {
@@ -743,19 +588,14 @@ void EditorSession::render2D(
 
     for (const auto& player : renderPlayers()) {
         const Vec2 size{player.size, player.size};
-        renderer.drawSprite({
-            Vec3{player.position.xy()}, size, player.textureCoordinates, player.tint});
-        if (player.local) {
-            drawRectangle(renderer, player.position.xy(), size, LocalPlayerColor);
-        }
+        renderer.drawSprite({Vec3{player.position.xy()}, size, player.textureCoordinates, player.tint});
+        if (player.local) { drawRectangle(renderer, player.position.xy(), size, LocalPlayerColor); }
     }
     renderer.endScene();
 }
 
-void EditorSession::render3D(
-    render::IRenderer& renderer,
-    const float aspect,
-    const std::optional<ViewPointer> hover) const {
+void EditorSession::render3D(render::IRenderer& renderer, const float aspect,
+                             const std::optional<ViewPointer> hover) const {
     render::SceneCamera camera;
     camera.viewProjection = core::orbitViewProjection(activeScene().camera, aspect);
     camera.clearColor = {0.10F, 0.12F, 0.15F, 1.0F};
@@ -770,16 +610,12 @@ void EditorSession::render3D(
     std::optional<Vec3> hoverGround;
     if (hover) {
         const auto ray = pickRay(*hover, aspect);
-        if (const auto distance = core::intersectGround(ray)) {
-            hoverGround = ray.at(*distance);
-        }
+        if (const auto distance = core::intersectGround(ray)) { hoverGround = ray.at(*distance); }
     }
 
     const bool running = play_.running();
     const auto meshes = renderMeshes(hoverGround);
-    for (const auto& mesh : meshes) {
-        renderer.drawMesh({mesh.shape, meshModel(mesh), mesh.color});
-    }
+    for (const auto& mesh : meshes) { renderer.drawMesh({mesh.shape, meshModel(mesh), mesh.color}); }
     for (const auto& mesh : meshes) {
         if (mesh.selected) {
             drawWireBox(renderer, meshModel(mesh, 1.03F), SelectionColor);
@@ -789,19 +625,14 @@ void EditorSession::render3D(
     }
 
     for (const auto& player : renderPlayers()) {
-        const auto model = core::composeTransform(
-            player.position + Vec3{0.0F, player.size * 0.5F, 0.0F},
-            {},
-            {player.size, player.size, player.size});
+        const auto model = core::composeTransform(player.position + Vec3{0.0F, player.size * 0.5F, 0.0F}, {},
+                                                  {player.size, player.size, player.size});
         renderer.drawMesh({core::MeshShape::Cube, model, player.color});
         if (player.local) {
-            drawWireBox(
-                renderer,
-                core::composeTransform(
-                    player.position + Vec3{0.0F, player.size * 0.5F, 0.0F},
-                    {},
-                    Vec3{player.size, player.size, player.size} * 1.05F),
-                LocalPlayerColor);
+            drawWireBox(renderer,
+                        core::composeTransform(player.position + Vec3{0.0F, player.size * 0.5F, 0.0F}, {},
+                                               Vec3{player.size, player.size, player.size} * 1.05F),
+                        LocalPlayerColor);
         }
     }
     renderer.endScene();

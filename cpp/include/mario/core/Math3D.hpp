@@ -11,11 +11,8 @@ namespace mario::core {
 // (a * b) applies b first. Clip space is right-handed input mapped to Y-up
 // NDC with depth in [0, 1].
 struct Mat4 {
-    std::array<float, 16> m{
-        1.0F, 0.0F, 0.0F, 0.0F,
-        0.0F, 1.0F, 0.0F, 0.0F,
-        0.0F, 0.0F, 1.0F, 0.0F,
-        0.0F, 0.0F, 0.0F, 1.0F};
+    std::array<float, 16> m{1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F,
+                            0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F};
 };
 
 [[nodiscard]] Mat4 operator*(const Mat4& a, const Mat4& b);
@@ -39,19 +36,15 @@ struct Mat4 {
 [[nodiscard]] Mat4 rotationEuler(Vec3 degrees);
 [[nodiscard]] Mat4 composeTransform(Vec3 position, Vec3 rotationDegrees, Vec3 scale);
 
-[[nodiscard]] Mat4 orthographic(
-    float left, float right, float bottom, float top, float nearPlane, float farPlane);
-[[nodiscard]] Mat4 perspective(
-    float fovYDegrees, float aspect, float nearPlane, float farPlane);
+[[nodiscard]] Mat4 orthographic(float left, float right, float bottom, float top, float nearPlane, float farPlane);
+[[nodiscard]] Mat4 perspective(float fovYDegrees, float aspect, float nearPlane, float farPlane);
 [[nodiscard]] Mat4 lookAt(Vec3 eye, Vec3 target, Vec3 up);
 
 struct Ray {
     Vec3 origin{};
     Vec3 direction{0.0F, 0.0F, -1.0F};
 
-    [[nodiscard]] Vec3 at(const float distance) const {
-        return origin + direction * distance;
-    }
+    [[nodiscard]] Vec3 at(const float distance) const { return origin + direction * distance; }
 };
 
 // Distance along the ray to the horizontal plane y = planeY, if it is hit in
