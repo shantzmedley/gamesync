@@ -1,0 +1,66 @@
+# AGENTS.md
+
+> **Note for all AI agents:** Keep this file up to date! Whenever you discover a non-obvious convention, build quirk, architectural detail, scene layout change, or debugging tip that would help future agents onboard faster, add or update the relevant section in `AGENTS.md`.
+
+## Project Overview
+
+**Mario Editor** is a standalone C++20 2D/3D level editor and runtime built with SDL3, SDL_GPU (HLSL shaders compiled with `dxc`), Dear ImGui (docking), `nlohmann/json`, `stb`, and an optional sibling `SyncVibe` checkout (`../SyncVibe`) for networked Play mode.
+
+## Repository Layout
+
+- `CMakeLists.txt` / `CMakePresets.json` — Build configuration and presets (`windows-x64-debug`, `windows-x64-release`, `wsl2-debug`, `wsl2-release`).
+- `level.txt` — The checked-in multi-scene level file (`schemaVersion: 2`).
+- `assets/images/spritesheet.png` — 224x32 spritesheet of 16x16 tiles (14 columns x 2 rows, 26 palette tiles).
+- `cpp/include/mario/` & `cpp/src/`:
+  - `core/` (`Mario::Core`) — Authoring data model (`Level`, `Scene`, `World`, `GameObject`, components, `Math3D`, `ProjectPaths`) and JSON serialization (`LevelIO`, `LevelStore`). No SDL, ImGui, or SyncVibe dependencies.
+  - `gamescripts/` (`mario_gamescripts`) — Game-specific scripted behaviors kept outside core engine logic. Built as a CMake `OBJECT` library so static registrars are never dropped by the linker.
+  - `play/` (`Mario::Play`) — `SyncVibeNetworkPlaySession` wrapper implementing `INetworkPlaySession` (the only target that includes `<SyncVibe/Runtime.h>`).
+  - `editor/` (`Mario::EditorIntegration` + `mario_editor`) — Headless `EditorSession` (state, placement, selection, camera, play loop, script trigger dispatch, rendering via `IRenderer`), `EditorPlayIntegration`, `Viewport`, `CommandLine`, `NetworkScenarios`, plus the SDL3/ImGui/GPU frontend (`EditorApp`, `GpuRenderer`, `main.cpp`, `ui/`).
+  - `render/` — `IRenderer`, `RecordingRenderer` (for headless tests), and `Geometry`.
+- `cpp/shaders/` — HLSL shaders (`sprite.vert/frag`, `color.vert/frag`) compiled by Vulkan SDK `dxc` to SPIR-V and (on Windows) DXIL.
+- `cpp/tests/`:
+  - `CoreTests.cpp` (`mario_core_tests`) — Level/World/LevelIO/Math3D unit tests.
+  - `EditorTests.cpp` (`mario_editor_tests`) — Headless `EditorSession`, gamescripts, scene switching, rendering, and `FakeNetworkPlaySession` tests.
+  - `NetworkPlayTests.cpp` (`mario_network_play_tests`) — Real `SyncVibe` runtime integration tests (built when `MARIO_ENABLE_NETWORK_PLAY=ON`).
+  - `cmake/EmbeddingSmoke.cmake` (`mario_cmake_embedding_hygiene`) — Verifies `add_subdirectory` embedding hygiene.
+
+## Game-Specific Scripting (`cpp/src/gamescripts/`)
+
+Game-specific behaviors live one-per-file in `cpp/src/gamescripts/` and self-register at static initialization via `MARIO_REGISTER_SCRIPT(descriptorFn)` (defined in `cpp/include/mario/gamescripts/Script.hpp`).
+
+- Adding a new `.cpp` file in `cpp/src/gamescripts/` automatically picks it up via `file(GLOB ... CONFIGURE_DEPENDS)` in `CMakeLists.txt` — no edits to `CMakeLists.txt`, `LevelIO`, or `EditorApp` are required.
+- **Link gotcha:** Executables that rely on `ScriptRegistry` (e.g., `mario_editor`, `mario_editor_tests`, `mario_network_play_tests`) must link `mario_gamescripts` directly in `target_link_libraries` so the `.obj` registrars are placed directly on the link line rather than dropped from `mario_core.lib`.
+- `ScriptDescriptor` supports:
+  - `typeName` — Persisted in `level.txt` (e.g. `"mario.components.ScenePortal"`).
+  - `label` — Shown in the Inspector's "Add Component" menu.
+  - `properties` — Named float properties (`ScriptProperty`) automatically serialized by `LevelIO` and rendered as drag widgets in `EditorApp`.
+  - `offset` (optional) — Returns a 2D world offset from the authored sprite position at `seconds` during Play (used by `SineWaveMovement`, `CircularMovement`).
+  - `onPlayerTouch` (optional) — Called once when the local player begins overlapping the sprite's 2D AABB during Play, receiving a `ScriptContext` (`currentSceneId`, `playerPosition`, `switchScene`). Edge-triggered via `EditorSession::overlappingScripts_` (seeded on scene entry to prevent ping-pong loops).
+- Existing scripts:
+  - `SineWaveMovement.cpp` (`mario.components.SineWaveMovement`)
+  - `CircularMovement.cpp` (`mario.components.CircularMovement`)
+  - `ScenePortal.cpp` (`mario.components.ScenePortal`) — Switches the local player to `targetSceneId` on touch while preserving their `(x, y)` coordinates on the destination 2D map.
+
+## Current Scenes in `level.txt`
+
+- **Scene `1` (`Main`, `2d`)** — Active starting scene. Contains the Mario sprite (`UniqueId: 3`, `(0, 384)`) with `mario.components.ScenePortal` targeting scene `7` (`Scene 3`).
+- **Scene `6` (`Scene 2`, `3d`)** — 3D scene with a cube.
+- **Scene `7` (`Scene 3`, `2d`)** — Contains the Goomba sprite (`UniqueId: 1`, `(864, 160)`) with `mario.components.ScenePortal` targeting scene `1` (`Main`).
+
+## Play Mode & Networking Notes
+
+- Runtime players live only in `INetworkPlaySession` snapshots and are never inserted into `core::World` or saved to `level.txt`.
+- Switching between 2D scenes (`EditorSession::switchScene` -> `bindPlayScene` -> `play_.setLocalScene`) preserves the player's `(x, y)` coordinates in both `SyncVibeNetworkPlaySession` and `FakeNetworkPlaySession`, and replicates each player's `scene_id` through `SyncVibe::Runtime` so players in different scenes are hidden from each other.
+- `EditorSession` is completely independent of SDL/ImGui/GPU/filesystem so all editor logic, scene transitions, and scripts can be unit-tested deterministically in `mario_editor_tests`.
+- **Save-on-exit gotcha:** `mario_editor.exe` automatically saves `level.txt` on normal exit. Close any running `mario_editor.exe` before editing `level.txt` on disk or rebuilding `mario_editor.exe`, otherwise closing the old instance will overwrite `level.txt` with its stale in-memory state.
+
+## Build & Test
+
+An active CLion/CMake build directory exists at `cmake-build-debug/` (and VS/presets under `out/build/`). To build and run the test suite from `cmake-build-debug`:
+
+```powershell
+cmake --build C:\Users\Shantz\Mario\cmake-build-debug --target mario_core_tests mario_editor_tests mario_editor
+ctest --test-dir C:\Users\Shantz\Mario\cmake-build-debug --output-on-failure -R "mario_core_tests|mario_editor_tests|mario_network_play_tests"
+```
+
+Core-only / offline configure examples are documented in `README.MD`.

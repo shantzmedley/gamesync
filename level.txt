@@ -1,5 +1,5 @@
 {
-  "activeScene": 1,
+  "activeScene": 7,
   "scenes": [
     {
       "camera": {
@@ -61,11 +61,10 @@
             },
             {
               "properties": {
-                "UniqueId": 5,
-                "amplitude": 64.0,
-                "frequency": 1.0
+                "UniqueId": 4,
+                "targetSceneId": 7.0
               },
-              "type": "mario.components.SineWaveMovement"
+              "type": "mario.components.ScenePortal"
             }
           ],
           "name": "Sprite_Object_Gen",
@@ -129,6 +128,94 @@
               "x": 16.0,
               "y": 16.0,
               "z": 16.0
+            },
+            "rotation": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "scale": {
+              "x": 32.0,
+              "y": 32.0,
+              "z": 32.0
+            }
+          },
+          "zIndex": 0
+        }
+      ]
+    },
+    {
+      "camera": {
+        "distance": 600.0,
+        "pitch": 35.0,
+        "target": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "yaw": 0.0
+      },
+      "id": 7,
+      "kind": "2d",
+      "name": "Scene 3",
+      "objects": [
+        {
+          "UniqueId": 1,
+          "components": [
+            {
+              "properties": {
+                "UniqueId": 1,
+                "color": {
+                  "w": 1.0,
+                  "x": 1.0,
+                  "y": 1.0,
+                  "z": 1.0
+                },
+                "sprite": {
+                  "height": 16.0,
+                  "texture": {
+                    "assetId": "spritesheet",
+                    "filepath": "assets/images/spritesheet.png",
+                    "height": 32,
+                    "width": 224
+                  },
+                  "textureCoords": [
+                    {
+                      "x": 0.5,
+                      "y": 0.5
+                    },
+                    {
+                      "x": 0.5,
+                      "y": 0.0
+                    },
+                    {
+                      "x": 0.4285714328289032,
+                      "y": 0.0
+                    },
+                    {
+                      "x": 0.4285714328289032,
+                      "y": 0.5
+                    }
+                  ],
+                  "width": 16.0
+                }
+              },
+              "type": "tsea.components.SpriteRenderer"
+            },
+            {
+              "properties": {
+                "UniqueId": 2,
+                "targetSceneId": 1.0
+              },
+              "type": "mario.components.ScenePortal"
+            }
+          ],
+          "name": "Sprite_Object_Gen",
+          "transform": {
+            "position": {
+              "x": 864.0,
+              "y": 160.0,
+              "z": 0.0
             },
             "rotation": {
               "x": 0.0,

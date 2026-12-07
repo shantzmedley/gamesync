@@ -1,5 +1,7 @@
 #include "mario/core/LevelIO.hpp"
+#include "mario/core/LevelStore.hpp"
 #include "mario/editor/EditorPlayIntegration.hpp"
+#include "mario/editor/EditorSession.hpp"
 #include "mario/editor/INetworkPlaySession.hpp"
 
 #include <algorithm>
@@ -158,6 +160,115 @@ void testFailuresSurfaceErrors() {
     require(invalid.state().connection == PlayConnectionState::Error, "Failed start did not retain error state");
 }
 
+void testCheckedInLevelScenePortals(const ProjectPaths& paths) {
+    mario::editor::EditorSession session{std::make_unique<mario::core::FileLevelStore>(paths),
+                                         mario::editor::createDefaultNetworkPlaySession()};
+    require(session.loadLevel(), "Failed to load checked-in level: " + session.status());
+    require(session.activeScene().id == 1, "Checked-in level should start on Main (id 1)");
+    require(session.startLocalPlay(), "Failed to start local SyncVibe play: " + session.status());
+
+    const auto localPos = [&]() -> std::optional<mario::core::Vec2> {
+        for (const auto& player : session.renderPlayers()) {
+            if (player.local) { return player.position.xy(); }
+        }
+        return std::nullopt;
+    };
+
+    // Wait for local player assignment from SyncVibe.
+    const auto waitDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!localPos().has_value() && std::chrono::steady_clock::now() < waitDeadline) {
+        session.update(1.0F / 60.0F);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    require(localPos().has_value(), "SyncVibe never assigned local player");
+
+    // Walk toward the Mario sprite at (0, 384) on Main (id 1) until Scene 3 (id 7) loads.
+    const auto walkToward = [&](const mario::core::Vec2 target, const mario::core::StableId expectedScene) {
+        mario::core::Vec2 lastPos = *localPos();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (session.activeScene().id != expectedScene && std::chrono::steady_clock::now() < deadline) {
+            const auto pos = *localPos();
+            lastPos = pos;
+            ViewportInputState input;
+            input.focused = true;
+            if (pos.x + 8.0F < target.x) { input.moveRight = true; }
+            if (pos.x - 8.0F > target.x) { input.moveLeft = true; }
+            if (pos.y + 8.0F < target.y) { input.moveUp = true; }
+            if (pos.y - 8.0F > target.y) { input.moveDown = true; }
+            session.submitInput(input);
+            session.update(1.0F / 60.0F);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        require(session.activeScene().id == expectedScene,
+                "Player never transitioned to scene " + std::to_string(expectedScene) +
+                    " (stopped at scene " + std::to_string(session.activeScene().id) + ", pos " +
+                    std::to_string(lastPos.x) + "," + std::to_string(lastPos.y) + ")");
+        return lastPos;
+    };
+
+    const auto posAtMario = walkToward({0.0F, 384.0F}, 7);
+    const auto posInScene3 = *localPos();
+    require(std::abs(posInScene3.x - posAtMario.x) < 10.0F && std::abs(posInScene3.y - posAtMario.y) < 10.0F,
+            "Player position was not preserved when entering Scene 3");
+
+    // Walk toward the Goomba sprite at (864, 160) on Scene 3 (id 7) until Main (id 1) loads.
+    const auto posAtGoomba = walkToward({864.0F, 160.0F}, 1);
+    const auto posBackInMain = *localPos();
+    require(std::abs(posBackInMain.x - posAtGoomba.x) < 10.0F && std::abs(posBackInMain.y - posAtGoomba.y) < 10.0F,
+            "Player position was not preserved when returning to Main");
+
+    session.stopPlay();
+}
+
+void testHostClientSceneVisibility(const ProjectPaths& paths) {
+    mario::editor::EditorSession host{std::make_unique<mario::core::FileLevelStore>(paths),
+                                      mario::editor::createDefaultNetworkPlaySession()};
+    mario::editor::EditorSession client{std::make_unique<mario::core::FileLevelStore>(paths),
+                                        mario::editor::createDefaultNetworkPlaySession()};
+    require(host.loadLevel(), "Host failed to load level");
+    require(client.loadLevel(), "Client failed to load level");
+    require(host.playReplicatesScenes(), "SyncVibe session must report scene replication");
+    require(host.activeScene().id == 1 && client.activeScene().id == 1, "Both peers should start on Main");
+
+    require(host.startHost(0), "Host failed to start: " + host.status());
+    const auto port = host.playState().port;
+    require(port != 0, "Host did not bind an ephemeral port");
+    require(client.startJoin("127.0.0.1", port), "Client failed to join: " + client.status());
+
+    const auto pumpBothUntil = [&](auto&& predicate, const std::string& failure) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!predicate() && std::chrono::steady_clock::now() < deadline) {
+            host.update(1.0F / 60.0F);
+            client.update(1.0F / 60.0F);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        require(predicate(), failure);
+    };
+
+    // Both in Main (id 1): each sees both players.
+    pumpBothUntil(
+        [&] { return host.renderPlayers().size() == 2 && client.renderPlayers().size() == 2; },
+        "Host and client did not both see 2 players in the same scene");
+
+    // Client switches to Scene 3 (id 7): neither sees the other.
+    require(client.switchScene(7), "Client failed to switch to Scene 3");
+    pumpBothUntil(
+        [&] {
+            return host.renderPlayers().size() == 1 && host.renderPlayers().front().local &&
+                   client.renderPlayers().size() == 1 && client.renderPlayers().front().local;
+        },
+        "Host and client remained visible to each other across different scenes");
+
+    // Host switches to Scene 3 (id 7): both see each other again.
+    require(host.switchScene(7), "Host failed to switch to Scene 3");
+    pumpBothUntil(
+        [&] { return host.renderPlayers().size() == 2 && client.renderPlayers().size() == 2; },
+        "Host and client did not reappear after entering the same scene");
+
+    client.stopPlay();
+    host.stopPlay();
+}
+
 } // namespace
 
 int main() {
@@ -166,6 +277,8 @@ int main() {
         testLoopbackAndIsolation(paths);
         testInputPolicy();
         testFailuresSurfaceErrors();
+        testCheckedInLevelScenePortals(paths);
+        testHostClientSceneVisibility(paths);
         std::cout << "All Mario network play tests passed\n";
         return 0;
     } catch (const std::exception& error) {

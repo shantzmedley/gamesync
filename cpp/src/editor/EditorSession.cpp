@@ -198,6 +198,11 @@ bool EditorSession::switchScene(const StableId id) {
     if (!level_.setActiveScene(id)) { return false; }
     clearSceneState();
     bindPlayScene();
+    if (play_.running()) {
+        seedOverlappingScripts();
+    } else {
+        overlappingScripts_.clear();
+    }
     status_ = "Switched to scene '" + level_.activeScene().name + "'";
     return true;
 }
@@ -474,6 +479,7 @@ bool EditorSession::playReplicatesScenes() const noexcept { return play_.replica
 void EditorSession::onPlayStarted(std::string message) {
     pendingTile_.reset();
     pendingMesh_.reset();
+    overlappingScripts_.clear();
     playElapsed_ = 0.0;
     status_ = std::move(message);
 }
@@ -521,15 +527,118 @@ bool EditorSession::startJoin(const std::string& host, const std::uint16_t port)
 
 void EditorSession::stopPlay() {
     play_.stop();
+    overlappingScripts_.clear();
     status_ = play_.status();
 }
 
 void EditorSession::update(const float deltaSeconds) {
     play_.pump(deltaSeconds);
-    if (play_.running()) { playElapsed_ += deltaSeconds; }
+    if (play_.running()) {
+        playElapsed_ += deltaSeconds;
+        processScriptTriggers();
+    }
     for (const auto& event : play_.drainEvents()) {
         if (!event.message.empty()) { status_ = event.message; }
     }
+}
+
+void EditorSession::seedOverlappingScripts() {
+    overlappingScripts_.clear();
+    if (!play_.running() || is3D()) { return; }
+
+    std::optional<RenderPlayer> localPlayer;
+    for (const auto& player : renderPlayers()) {
+        if (player.local) {
+            localPlayer = player;
+            break;
+        }
+    }
+    if (!localPlayer) { return; }
+
+    const Vec2 pMin = localPlayer->position.xy();
+    const Vec2 pMax{pMin.x + localPlayer->size, pMin.y + localPlayer->size};
+
+    for (const auto& object : world().objects()) {
+        if (object.spriteRenderer() == nullptr) { continue; }
+        const auto* scripted = object.scriptedMovement();
+        if (scripted == nullptr) { continue; }
+        const auto* descriptor = gamescripts::ScriptRegistry::instance().find(scripted->typeName);
+        if (descriptor == nullptr || !descriptor->onPlayerTouch) { continue; }
+
+        Vec2 sMin = object.transform.position.xy();
+        if (const auto* movement = object.movement()) {
+            const auto offset = core::movementOffset(*movement, playElapsed_);
+            sMin.x += offset.x;
+            sMin.y += offset.y;
+        } else if (descriptor->offset) {
+            const auto offset = descriptor->offset(scripted->properties, playElapsed_);
+            sMin.x += offset.x;
+            sMin.y += offset.y;
+        }
+        const Vec2 sMax{sMin.x + object.transform.scale.x, sMin.y + object.transform.scale.y};
+        if (pMin.x < sMax.x && pMax.x > sMin.x && pMin.y < sMax.y && pMax.y > sMin.y) {
+            overlappingScripts_.insert(object.id);
+        }
+    }
+}
+
+void EditorSession::processScriptTriggers() {
+    if (!play_.running() || is3D()) {
+        overlappingScripts_.clear();
+        return;
+    }
+
+    std::optional<RenderPlayer> localPlayer;
+    for (const auto& player : renderPlayers()) {
+        if (player.local) {
+            localPlayer = player;
+            break;
+        }
+    }
+    if (!localPlayer) { return; }
+
+    const Vec2 pMin = localPlayer->position.xy();
+    const Vec2 pMax{pMin.x + localPlayer->size, pMin.y + localPlayer->size};
+
+    std::set<StableId> currentlyOverlapping;
+    std::optional<StableId> pendingSceneSwitch;
+    const StableId sceneId = level_.activeSceneId();
+
+    for (const auto& object : world().objects()) {
+        if (object.spriteRenderer() == nullptr) { continue; }
+        const auto* scripted = object.scriptedMovement();
+        if (scripted == nullptr) { continue; }
+        const auto* descriptor = gamescripts::ScriptRegistry::instance().find(scripted->typeName);
+        if (descriptor == nullptr || !descriptor->onPlayerTouch) { continue; }
+
+        Vec2 sMin = object.transform.position.xy();
+        if (const auto* movement = object.movement()) {
+            const auto offset = core::movementOffset(*movement, playElapsed_);
+            sMin.x += offset.x;
+            sMin.y += offset.y;
+        } else if (descriptor->offset) {
+            const auto offset = descriptor->offset(scripted->properties, playElapsed_);
+            sMin.x += offset.x;
+            sMin.y += offset.y;
+        }
+        const Vec2 sMax{sMin.x + object.transform.scale.x, sMin.y + object.transform.scale.y};
+        if (!(pMin.x < sMax.x && pMax.x > sMin.x && pMin.y < sMax.y && pMax.y > sMin.y)) { continue; }
+
+        currentlyOverlapping.insert(object.id);
+        if (overlappingScripts_.contains(object.id)) { continue; }
+
+        gamescripts::ScriptContext context;
+        context.currentSceneId = sceneId;
+        context.playerPosition = pMin;
+        context.switchScene = [&pendingSceneSwitch](const StableId targetSceneId) {
+            pendingSceneSwitch = targetSceneId;
+        };
+        descriptor->onPlayerTouch(scripted->properties, context);
+        if (pendingSceneSwitch) { break; }
+    }
+
+    if (pendingSceneSwitch && switchScene(*pendingSceneSwitch)) { return; }
+    overlappingScripts_ = std::move(currentlyOverlapping);
 }
 
 void EditorSession::submitInput(const ViewportInputState& input) {
@@ -583,7 +692,7 @@ std::vector<RenderSprite> EditorSession::renderSprites(const std::optional<Vec2>
             }
         } else if (const auto* scripted = object.scriptedMovement()) {
             const auto* descriptor = gamescripts::ScriptRegistry::instance().find(scripted->typeName);
-            if (descriptor != nullptr) {
+            if (descriptor != nullptr && descriptor->offset) {
                 sprite.hasMovement = true;
                 if (running) {
                     const auto offset = descriptor->offset(scripted->properties, playElapsed_);
@@ -655,7 +764,7 @@ std::vector<RenderPlayer> EditorSession::renderPlayers() const {
     const auto sceneId = static_cast<std::uint32_t>(level_.activeSceneId());
     const auto coordinates = core::spriteCoordinatesForTile(world().playerTile());
     for (const auto& proxy : play_.runtimePlayers()) {
-        if (proxy.sceneId != 0 && proxy.sceneId != sceneId) { continue; }
+        if (!proxy.local && proxy.sceneId != 0 && proxy.sceneId != sceneId) { continue; }
         RenderPlayer player;
         player.id = proxy.id;
         player.position = {proxy.x, proxy.y, proxy.z};

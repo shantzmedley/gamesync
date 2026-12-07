@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -214,6 +215,8 @@ private:
     void bindPlayScene();
     void onPlayStarted(std::string message);
     void reportStartFailure(const std::string& error, const char* fallback);
+    void processScriptTriggers();
+    void seedOverlappingScripts();
 
     std::unique_ptr<core::ILevelStore> store_;
     core::Level level_;
@@ -221,6 +224,7 @@ private:
     std::optional<core::StableId> selected_;
     std::optional<std::size_t> pendingTile_;
     std::optional<core::MeshShape> pendingMesh_;
+    std::set<core::StableId> overlappingScripts_;
     Camera2D camera2D_{};
     float snapStep_ = GridSize;
     double playElapsed_ = 0.0;

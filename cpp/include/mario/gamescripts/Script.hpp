@@ -20,9 +20,16 @@ struct ScriptProperty {
     float step = 1.0F;
 };
 
+// Services the engine exposes to scripted behaviors when gameplay events fire.
+struct ScriptContext {
+    core::StableId currentSceneId = 0;
+    core::Vec2 playerPosition{};
+    std::function<void(core::StableId sceneId)> switchScene;
+};
+
 // Everything the engine needs to know about a scripted behavior: how it is
-// stored in the level file, how it appears in the editor, and how it moves a
-// sprite while Play runs.
+// stored in the level file, how it appears in the editor, and how it behaves
+// while Play runs.
 struct ScriptDescriptor {
     // Level-file type name, e.g. "mario.components.SineWaveMovement".
     std::string typeName;
@@ -30,7 +37,11 @@ struct ScriptDescriptor {
     std::string label;
     std::vector<ScriptProperty> properties;
     // World-space offset from the authored position after `seconds` of play.
+    // May be empty for scripts that do not move their sprite.
     std::function<core::Vec2(const std::map<std::string, float>& properties, double seconds)> offset;
+    // Called once when the local player begins touching the sprite during 2D
+    // Play. May be empty for movement-only scripts.
+    std::function<void(const std::map<std::string, float>& properties, const ScriptContext& context)> onPlayerTouch;
 };
 
 // Collects every scripted behavior available to the editor. Behaviors

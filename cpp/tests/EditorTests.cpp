@@ -641,6 +641,101 @@ void testNetworkedScenes() {
     host->stopPlay();
 }
 
+void testScenePortalTransitions() {
+    Fixture fixture;
+    auto session = fixture.makeSession();
+    const auto scene1Id = session->activeScene().id;
+
+    // Place portal sprite on scene 1 at (0, 64) targeting scene 2.
+    const auto* scene2 = session->addScene("Scene 3", core::SceneKind::TwoD);
+    REQUIRE(scene2 != nullptr);
+    const auto scene2Id = scene2->id;
+
+    // Place return portal sprite on scene 2 at (96, 64) targeting scene 1.
+    session->beginPlacement(1);
+    session->clickAt({96.0F, 64.0F});
+    auto* returnPortal = session->addScriptedToSelected("mario.components.ScenePortal");
+    REQUIRE(returnPortal != nullptr);
+    returnPortal->properties["targetSceneId"] = static_cast<float>(scene1Id);
+
+    // Switch back to scene 1 and place forward portal sprite at (0, 64).
+    REQUIRE(session->switchScene(scene1Id));
+    session->beginPlacement(0);
+    session->clickAt({0.0F, 64.0F});
+    auto* forwardPortal = session->addScriptedToSelected("mario.components.ScenePortal");
+    REQUIRE(forwardPortal != nullptr);
+    forwardPortal->properties["targetSceneId"] = static_cast<float>(scene2Id);
+
+    // Portal properties survive save/reload.
+    REQUIRE(session->save());
+    REQUIRE(session->loadLevel());
+    REQUIRE(session->activeScene().id == scene1Id);
+
+    REQUIRE(session->startLocalPlay());
+    session->update(1.0F / 60.0F);
+    REQUIRE(session->activeScene().id == scene1Id);
+
+    const auto localPos = [&] {
+        for (const auto& player : session->renderPlayers()) {
+            if (player.local) { return player.position.xy(); }
+        }
+        return core::Vec2{};
+    };
+
+    // Walk up from (0, 0) until touching the portal at (0, 64).
+    ViewportInputState up;
+    up.focused = true;
+    up.moveUp = true;
+    core::Vec2 touchPos1{};
+    for (int step = 0; step < 60 && session->activeScene().id == scene1Id; ++step) {
+        session->submitInput(up);
+        session->update(1.0F / 60.0F);
+        touchPos1 = localPos();
+    }
+    REQUIRE(session->activeScene().id == scene2Id);
+    // Player stays at the exact same position on the new map.
+    REQUIRE(near(localPos().x, touchPos1.x, 0.001F));
+    REQUIRE(near(localPos().y, touchPos1.y, 0.001F));
+
+    // Walk right from (0, ~34) to touch the return portal at (96, 64).
+    ViewportInputState right;
+    right.focused = true;
+    right.moveRight = true;
+    core::Vec2 touchPos2{};
+    for (int step = 0; step < 90 && session->activeScene().id == scene2Id; ++step) {
+        session->submitInput(right);
+        session->update(1.0F / 60.0F);
+        touchPos2 = localPos();
+    }
+    REQUIRE(session->activeScene().id == scene1Id);
+    REQUIRE(near(localPos().x, touchPos2.x, 0.001F));
+    REQUIRE(near(localPos().y, touchPos2.y, 0.001F));
+
+    // Also verify no ping-pong bounce when arriving directly on top of a portal.
+    session->stopPlay();
+    REQUIRE(session->switchScene(scene2Id));
+    session->beginPlacement(2);
+    session->clickAt({0.0F, 64.0F});
+    auto* overlappingPortal = session->addScriptedToSelected("mario.components.ScenePortal");
+    REQUIRE(overlappingPortal != nullptr);
+    overlappingPortal->properties["targetSceneId"] = static_cast<float>(scene1Id);
+
+    REQUIRE(session->switchScene(scene1Id));
+    REQUIRE(session->startLocalPlay());
+    session->update(1.0F / 60.0F);
+    for (int step = 0; step < 60 && session->activeScene().id == scene1Id; ++step) {
+        session->submitInput(up);
+        session->update(1.0F / 60.0F);
+    }
+    REQUIRE(session->activeScene().id == scene2Id);
+    // Standing still on the overlapping return portal must not bounce back.
+    session->submitInput({});
+    session->update(1.0F / 60.0F);
+    REQUIRE(session->activeScene().id == scene2Id);
+
+    session->stopPlay();
+}
+
 } // namespace
 
 int main() {
@@ -658,6 +753,7 @@ int main() {
     testScriptedComponents();
     testSceneRendering();
     testNetworkedScenes();
+    testScenePortalTransitions();
     if (failures != 0) {
         std::cerr << failures << " editor test failure(s)\n";
         return EXIT_FAILURE;

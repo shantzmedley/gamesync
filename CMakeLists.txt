@@ -205,7 +205,7 @@ if(MARIO_BUILD_TESTS)
         )
         target_link_libraries(
             mario_network_play_tests
-            PRIVATE Mario::Core Mario::Play Mario::EditorIntegration
+            PRIVATE Mario::Core Mario::Play Mario::EditorIntegration mario_gamescripts
         )
         target_compile_definitions(mario_network_play_tests PRIVATE
             MARIO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"

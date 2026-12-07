@@ -57,8 +57,8 @@ using syncvibe::runtime::ServerSession;
 using syncvibe::runtime::Snapshot;
 using syncvibe::runtime::Status;
 
-// SyncVibe replicates a 2D position per player and no scene. Positions are
-// placed on the local scene's movement plane and left without a scene ID.
+// SyncVibe replicates a 2D position and scene ID per player. Positions are
+// placed on the local scene's movement plane.
 PlaySnapshot convertSnapshot(const Snapshot& snapshot, const PlayPlane plane) {
     PlaySnapshot converted;
     converted.tick = snapshot.tick;
@@ -67,6 +67,7 @@ PlaySnapshot convertSnapshot(const Snapshot& snapshot, const PlayPlane plane) {
         PlayEntityState entity;
         entity.id = static_cast<std::uint32_t>(player.id);
         entity.x = player.position.x;
+        entity.sceneId = player.scene_id;
         if (plane == PlayPlane::XZ) {
             entity.z = -player.position.y;
         } else {
@@ -132,7 +133,7 @@ public:
         }
 
         if (client_->LocalPlayerId().has_value()) {
-            const auto inputStatus = client_->SubmitInput({desiredInput_.x, desiredInput_.y});
+            const auto inputStatus = client_->SubmitInput({desiredInput_.x, desiredInput_.y}, scene_.sceneId);
             if (!inputStatus.ok()) {
                 failRunning("Input submission failed: " + inputStatus.message);
                 return;
@@ -182,7 +183,7 @@ public:
 
     void setLocalScene(const PlaySceneBinding scene) override { scene_ = scene; }
 
-    bool replicatesScenes() const noexcept override { return false; }
+    bool replicatesScenes() const noexcept override { return true; }
 
     void stop() noexcept override {
         try {
