@@ -80,7 +80,7 @@ float snapToGrid(const float value, const float snapStep) {
 }
 
 Vec3 meshPlacementPosition(const core::MeshShape shape, const Vec3 ground) {
-    if (shape == core::MeshShape::Cube) {
+    if (shape == core::MeshShape::Cube || shape == core::MeshShape::Custom) {
         const float half = GridSize * 0.5F;
         return {snapToGrid(ground.x) + half, half, snapToGrid(ground.z) + half};
     }
@@ -160,6 +160,7 @@ void EditorSession::clearSceneState() {
     selected_.reset();
     pendingTile_.reset();
     pendingMesh_.reset();
+    pendingModel_.reset();
 }
 
 void EditorSession::bindPlayScene() {
@@ -279,6 +280,7 @@ bool EditorSession::editingLocked() const noexcept { return play_.running(); }
 void EditorSession::beginPlacement(const std::size_t tileIndex) {
     if (tileIndex >= core::PaletteTileCount || editingLocked() || is3D()) { return; }
     pendingMesh_.reset();
+    pendingModel_.reset();
     pendingTile_ = tileIndex;
     status_ = "Tile " + std::to_string(tileIndex) + " selected; click the viewport to place";
 }
@@ -308,21 +310,61 @@ void EditorSession::clickAt(const Vec2 worldPosition) {
 }
 
 void EditorSession::beginMeshPlacement(const core::MeshShape shape) {
-    if (editingLocked() || !is3D()) { return; }
+    if (editingLocked() || !is3D() || shape == core::MeshShape::Custom) { return; }
     pendingTile_.reset();
+    pendingModel_.reset();
     pendingMesh_ = shape;
     status_ = std::string(shape == core::MeshShape::Cube ? "Cube" : "Plane") + " selected; click the ground to place";
 }
 
+void EditorSession::beginCustomMeshPlacement(const std::filesystem::path& modelPath) {
+    if (editingLocked() || !is3D() || modelPath.empty()) { return; }
+    pendingTile_.reset();
+    pendingMesh_ = core::MeshShape::Custom;
+    pendingModel_ = modelPath;
+    status_ = "Model '" + modelPath.filename().string() + "' selected; click the ground to place";
+}
+
 std::optional<core::MeshShape> EditorSession::pendingMesh() const noexcept { return pendingMesh_; }
+
+const std::optional<std::filesystem::path>& EditorSession::pendingModel() const noexcept { return pendingModel_; }
+
+std::vector<std::filesystem::path> EditorSession::availableModels() const {
+    std::vector<std::filesystem::path> models;
+    std::error_code error;
+    const auto& root = store_->paths().modelsRoot();
+    if (!std::filesystem::is_directory(root, error)) { return models; }
+    for (const auto& entry : std::filesystem::directory_iterator(root, error)) {
+        if (error || !entry.is_regular_file(error)) { continue; }
+        auto ext = entry.path().extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(),
+                       [](const unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        if (ext == ".obj") { models.push_back(entry.path()); }
+    }
+    std::sort(models.begin(), models.end());
+    return models;
+}
+
+void EditorSession::reloadModels() {
+    meshCache_.clear();
+    status_ = "Reloaded 3D models";
+}
 
 GameObject* EditorSession::placeMeshAt(const Vec3 groundPosition) {
     if (!pendingMesh_ || !levelLoaded_ || editingLocked() || !is3D()) { return nullptr; }
-    auto& placed = world().createMeshObject(*pendingMesh_, meshPlacementPosition(*pendingMesh_, groundPosition));
-    selected_ = placed.id;
+    const Vec3 position = meshPlacementPosition(*pendingMesh_, groundPosition);
+    GameObject* placed = nullptr;
+    if (*pendingMesh_ == core::MeshShape::Custom) {
+        if (!pendingModel_) { return nullptr; }
+        placed = &world().createCustomMeshObject(*pendingModel_, position);
+    } else {
+        placed = &world().createMeshObject(*pendingMesh_, position);
+    }
+    selected_ = placed->id;
     pendingMesh_.reset();
-    status_ = "Placed " + placed.name + " " + std::to_string(placed.id);
-    return &placed;
+    pendingModel_.reset();
+    status_ = "Placed " + placed->name + " " + std::to_string(placed->id);
+    return placed;
 }
 
 void EditorSession::clickRay(const core::Ray& ray) {
@@ -340,9 +382,10 @@ void EditorSession::clickRay(const core::Ray& ray) {
 }
 
 void EditorSession::cancelPlacement() {
-    if (pendingTile_ || pendingMesh_) {
+    if (pendingTile_ || pendingMesh_ || pendingModel_) {
         pendingTile_.reset();
         pendingMesh_.reset();
+        pendingModel_.reset();
         status_ = "Placement cancelled";
     }
 }
@@ -479,6 +522,7 @@ bool EditorSession::playReplicatesScenes() const noexcept { return play_.replica
 void EditorSession::onPlayStarted(std::string message) {
     pendingTile_.reset();
     pendingMesh_.reset();
+    pendingModel_.reset();
     overlappingScripts_.clear();
     playElapsed_ = 0.0;
     status_ = std::move(message);
@@ -733,6 +777,7 @@ std::vector<RenderMesh> EditorSession::renderMeshes(const std::optional<Vec3> ho
         mesh.rotation = object.transform.rotation;
         mesh.scale = object.transform.scale;
         mesh.color = renderer->color;
+        mesh.modelPath = renderer->modelPath;
         mesh.selected = selected_ && *selected_ == object.id;
         if (const auto* movement = object.movement()) {
             mesh.hasMovement = true;
@@ -751,6 +796,7 @@ std::vector<RenderMesh> EditorSession::renderMeshes(const std::optional<Vec3> ho
         preview.position = meshPlacementPosition(*pendingMesh_, *hoverGround);
         preview.scale = core::defaultMeshScale(*pendingMesh_);
         preview.color = core::defaultMeshColor(*pendingMesh_);
+        if (pendingModel_) { preview.modelPath = *pendingModel_; }
         preview.color.a = 0.55F;
         preview.preview = true;
         meshes.push_back(preview);
@@ -851,7 +897,11 @@ void EditorSession::render3D(render::IRenderer& renderer, const float aspect,
 
     const bool running = play_.running();
     const auto meshes = renderMeshes(hoverGround);
-    for (const auto& mesh : meshes) { renderer.drawMesh({mesh.shape, meshModel(mesh), mesh.color}); }
+    for (const auto& mesh : meshes) {
+        const core::MeshAsset* custom =
+            mesh.shape == core::MeshShape::Custom ? meshCache_.get(mesh.modelPath) : nullptr;
+        renderer.drawMesh({mesh.shape, meshModel(mesh), mesh.color, custom});
+    }
     for (const auto& mesh : meshes) {
         if (mesh.selected) {
             drawWireBox(renderer, meshModel(mesh, 1.03F), SelectionColor);

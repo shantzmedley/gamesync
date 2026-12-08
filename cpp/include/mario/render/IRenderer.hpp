@@ -3,6 +3,7 @@
 #include <array>
 
 #include "mario/core/Math3D.hpp"
+#include "mario/core/MeshAsset.hpp"
 #include "mario/core/World.hpp"
 
 namespace mario::render {
@@ -23,12 +24,14 @@ struct SpriteDraw {
     core::Color tint{};
 };
 
-// A unit primitive (cube: centered, side 1; plane: centered on XZ, side 1)
-// placed by `model`. Meshes are depth-tested against each other.
+// A unit primitive (cube: centered, side 1; plane: centered on XZ, side 1;
+// or a custom unit-normalized .obj MeshAsset) placed by `model`. Meshes are
+// depth-tested against each other.
 struct MeshDraw {
     core::MeshShape shape = core::MeshShape::Cube;
     core::Mat4 model{};
     core::Color color{};
+    const core::MeshAsset* customMesh = nullptr;
 };
 
 // Depth-tested against meshes; drawn in submission order otherwise.

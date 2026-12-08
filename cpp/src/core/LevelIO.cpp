@@ -227,8 +227,8 @@ Json writeScriptedMovement(const ScriptedMovement& movement) {
     return component;
 }
 
-MeshRenderer readMeshRenderer(const Json& component, const StableId id, const std::string_view source,
-                              const std::string& location) {
+MeshRenderer readMeshRenderer(const Json& component, const StableId id, const ProjectPaths& paths,
+                              const std::string_view source, const std::string& location) {
     const auto& properties = required(component, "properties", source, location);
     const auto propertiesLocation = location + ".properties";
     MeshRenderer renderer;
@@ -239,8 +239,13 @@ MeshRenderer readMeshRenderer(const Json& component, const StableId id, const st
         renderer.shape = MeshShape::Cube;
     } else if (shape == "plane") {
         renderer.shape = MeshShape::Plane;
+    } else if (shape == "custom") {
+        renderer.shape = MeshShape::Custom;
+        const auto model = valueAs<std::string>(required(properties, "model", source, propertiesLocation), source,
+                                                propertiesLocation + ".model", "a string");
+        renderer.modelPath = paths.resolveModel(model);
     } else {
-        fail(source, propertiesLocation + ".shape", "expected 'cube' or 'plane'");
+        fail(source, propertiesLocation + ".shape", "expected 'cube', 'plane', or 'custom'");
     }
     renderer.color =
         readColor(required(properties, "color", source, propertiesLocation), source, propertiesLocation + ".color");
@@ -248,13 +253,20 @@ MeshRenderer readMeshRenderer(const Json& component, const StableId id, const st
     return renderer;
 }
 
-Json writeMeshRenderer(const MeshRenderer& renderer) {
+Json writeMeshRenderer(const MeshRenderer& renderer, const ProjectPaths& paths) {
     Json component = renderer.preservedComponent.is_object() ? renderer.preservedComponent : Json::object();
     component["type"] = MeshRendererType;
     auto& properties = component["properties"];
     if (!properties.is_object()) { properties = Json::object(); }
     properties["UniqueId"] = renderer.id;
-    properties["shape"] = renderer.shape == MeshShape::Cube ? "cube" : "plane";
+    properties["shape"] = renderer.shape == MeshShape::Cube ? "cube"
+                        : renderer.shape == MeshShape::Plane ? "plane"
+                                                             : "custom";
+    if (renderer.shape == MeshShape::Custom) {
+        properties["model"] = paths.portableModelPath(renderer.modelPath);
+    } else {
+        properties.erase("model");
+    }
     properties["color"] = colorJson(renderer.color);
     return component;
 }
@@ -303,7 +315,7 @@ GameObject readObject(const Json& objectJson, const ProjectPaths& paths, const s
         } else if (type == MovementType) {
             object.components.emplace_back(readMovement(component, id, source, componentLocation));
         } else if (type == MeshRendererType) {
-            object.components.emplace_back(readMeshRenderer(component, id, source, componentLocation));
+            object.components.emplace_back(readMeshRenderer(component, id, paths, source, componentLocation));
         } else if (const auto scripted = readScriptedMovement(component, type, id, source, componentLocation)) {
             object.components.emplace_back(std::move(*scripted));
         } else {
@@ -362,7 +374,7 @@ Json writeObject(const GameObject& object, const ProjectPaths& paths) {
                 } else if constexpr (std::is_same_v<Value, ScriptedMovement>) {
                     output["components"].push_back(writeScriptedMovement(value));
                 } else if constexpr (std::is_same_v<Value, MeshRenderer>) {
-                    output["components"].push_back(writeMeshRenderer(value));
+                    output["components"].push_back(writeMeshRenderer(value, paths));
                 } else {
                     output["components"].push_back(value.payload);
                 }

@@ -55,6 +55,18 @@ void appendSprite(const SpriteDraw& sprite, std::vector<SpriteVertex>& vertices)
 }
 
 void appendMesh(const MeshDraw& mesh, std::vector<ColorVertex>& vertices) {
+    if (mesh.shape == core::MeshShape::Custom && mesh.customMesh != nullptr && !mesh.customMesh->triangles.empty()) {
+        for (const auto& triangle : mesh.customMesh->triangles) {
+            const core::Color tinted{mesh.color.r * triangle.color.r, mesh.color.g * triangle.color.g,
+                                     mesh.color.b * triangle.color.b, mesh.color.a * triangle.color.a};
+            for (int c = 0; c < 3; ++c) {
+                const Vec3 worldPosition = core::transformPoint(mesh.model, triangle.vertices[c]);
+                const float light = faceLight(core::transformDirection(mesh.model, triangle.normals[c]));
+                vertices.push_back(colorVertex(worldPosition, tinted, light));
+            }
+        }
+        return;
+    }
     if (mesh.shape == core::MeshShape::Plane) {
         appendFace(mesh, {}, axis(0) * 0.5F, axis(2) * 0.5F, axis(1), vertices);
         return;

@@ -11,6 +11,8 @@
 - `CMakeLists.txt` / `CMakePresets.json` — Build configuration and presets (`windows-x64-debug`, `windows-x64-release`, `wsl2-debug`, `wsl2-release`).
 - `level.txt` — The checked-in multi-scene level file (`schemaVersion: 2`).
 - `assets/images/spritesheet.png` — 224x32 spritesheet of 16x16 tiles (14 columns x 2 rows, 26 palette tiles).
+- `assets/models/*.obj` — Wavefront `.obj` (+ optional `.mtl` `Kd` diffuse colors) 3D models (e.g. exported from Blender) automatically discovered in 3D scenes via `EditorSession::availableModels()`, unit-normalized by `core::MeshAsset`, cached in `core::MeshAssetCache`, and serialized portably in `level.txt` under `"shape": "custom"` + `"model": "assets/models/<file>.obj"`.
+- `.mcp.json` — Workspace MCP config exposing the local `blender` MCP server (`uvx blender-mcp`, paired with the enabled `blender_mcp` addon in Blender 5.0) to all models running in this harness. Export models as `.obj` + `.mtl` (`forward_axis='NEGATIVE_Z'`, `up_axis='Y'`) into `assets/models/` so they appear immediately in 3D scenes.
 - `cpp/include/mario/` & `cpp/src/`:
   - `core/` (`Mario::Core`) — Authoring data model (`Level`, `Scene`, `World`, `GameObject`, components, `Math3D`, `ProjectPaths`) and JSON serialization (`LevelIO`, `LevelStore`). No SDL, ImGui, or SyncVibe dependencies.
   - `gamescripts/` (`mario_gamescripts`) — Game-specific scripted behaviors kept outside core engine logic. Built as a CMake `OBJECT` library so static registrars are never dropped by the linker.

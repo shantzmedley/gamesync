@@ -65,6 +65,7 @@ add_library(mario_core
     cpp/src/core/LevelIO.cpp
     cpp/src/core/LevelStore.cpp
     cpp/src/core/Math3D.cpp
+    cpp/src/core/MeshAsset.cpp
     cpp/src/core/ProjectPaths.cpp
     cpp/src/core/World.cpp
 )

@@ -28,12 +28,15 @@ std::string portableFilename(const std::filesystem::path& path) {
 ProjectPaths::ProjectPaths(std::filesystem::path repositoryRoot)
     : repositoryRoot_(normalizedAbsolute(std::move(repositoryRoot))),
       assetsRoot_(repositoryRoot_ / "assets"),
+      modelsRoot_(assetsRoot_ / "models"),
       levelFile_(repositoryRoot_ / "level.txt"),
       spriteSheet_(assetsRoot_ / "images" / "spritesheet.png") {}
 
 const std::filesystem::path& ProjectPaths::repositoryRoot() const noexcept { return repositoryRoot_; }
 
 const std::filesystem::path& ProjectPaths::assetsRoot() const noexcept { return assetsRoot_; }
+
+const std::filesystem::path& ProjectPaths::modelsRoot() const noexcept { return modelsRoot_; }
 
 const std::filesystem::path& ProjectPaths::levelFile() const noexcept { return levelFile_; }
 
@@ -63,6 +66,26 @@ std::string ProjectPaths::portableTexturePath(const std::filesystem::path& resol
         if (!text.starts_with("../") && text != "..") { return text; }
     }
     if (portableFilename(resolvedPath) == spriteSheet_.filename().string()) { return "assets/images/spritesheet.png"; }
+    return resolvedPath.generic_string();
+}
+
+std::filesystem::path ProjectPaths::resolveModel(const std::filesystem::path& serializedPath) const {
+    if (serializedPath.empty()) { return {}; }
+    const auto candidate = serializedPath.is_absolute() ? serializedPath : repositoryRoot_ / serializedPath;
+    if (isRegularFile(candidate)) { return normalizedAbsolute(candidate); }
+    const auto inModels = modelsRoot_ / portableFilename(serializedPath);
+    if (isRegularFile(inModels)) { return normalizedAbsolute(inModels); }
+    return candidate.lexically_normal();
+}
+
+std::string ProjectPaths::portableModelPath(const std::filesystem::path& resolvedPath) const {
+    if (resolvedPath.empty()) { return {}; }
+    std::error_code error;
+    auto relative = std::filesystem::relative(resolvedPath, repositoryRoot_, error);
+    if (!error && !relative.empty()) {
+        const auto text = relative.generic_string();
+        if (!text.starts_with("../") && text != "..") { return text; }
+    }
     return resolvedPath.generic_string();
 }
 

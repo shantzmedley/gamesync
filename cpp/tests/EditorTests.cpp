@@ -1,5 +1,6 @@
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -535,8 +536,11 @@ void testSceneRendering() {
     REQUIRE(colorVertices.size() == 36);
     render::appendMesh({core::MeshShape::Plane, {}, {}}, colorVertices);
     REQUIRE(colorVertices.size() == 42);
+    const auto customMesh = core::parseObjString("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+    render::appendMesh({core::MeshShape::Custom, {}, {}, &customMesh}, colorVertices);
+    REQUIRE(colorVertices.size() == 45);
     render::appendLine({{}, {1.0F, 0.0F, 0.0F}, {}}, colorVertices);
-    REQUIRE(colorVertices.size() == 44);
+    REQUIRE(colorVertices.size() == 47);
     REQUIRE(render::faceLight({0.0F, 1.0F, 0.0F}) > render::faceLight({0.0F, -1.0F, 0.0F}));
 
     std::vector<render::SpriteVertex> spriteVertices;
@@ -736,6 +740,47 @@ void testScenePortalTransitions() {
     session->stopPlay();
 }
 
+void testCustomModelPlacementAndRendering() {
+    const auto tempRoot = std::filesystem::temp_directory_path() / "mario_editor_custom_model_test";
+    std::error_code error;
+    std::filesystem::remove_all(tempRoot, error);
+    std::filesystem::create_directories(tempRoot / "assets" / "models");
+    {
+        std::ofstream out(tempRoot / "assets" / "models" / "pyramid.obj");
+        out << "v -1 0 -1\nv 1 0 -1\nv 1 0 1\nv -1 0 1\nv 0 2 0\n"
+               "f 1 2 3 4\nf 1 5 2\nf 2 5 3\nf 3 5 4\nf 4 5 1\n";
+    }
+
+    const auto network = std::make_shared<FakeNetwork>();
+    auto store = std::make_unique<core::MemoryLevelStore>(core::ProjectPaths{tempRoot});
+    auto session = std::make_unique<EditorSession>(std::move(store), std::make_unique<FakeNetworkPlaySession>(network));
+    REQUIRE(session->loadLevel());
+
+    const auto models = session->availableModels();
+    REQUIRE(models.size() == 1);
+    REQUIRE(models.front().filename() == "pyramid.obj");
+
+    REQUIRE(session->addScene("ModelArena", core::SceneKind::ThreeD) != nullptr);
+    session->beginCustomMeshPlacement(models.front());
+    REQUIRE(session->pendingMesh() == core::MeshShape::Custom);
+    REQUIRE(session->pendingModel().has_value() && *session->pendingModel() == models.front());
+
+    const auto* placed = session->placeMeshAt({32.0F, 0.0F, 0.0F});
+    REQUIRE(placed != nullptr && placed->meshRenderer() != nullptr);
+    REQUIRE(placed->meshRenderer()->shape == core::MeshShape::Custom);
+    REQUIRE(placed->meshRenderer()->modelPath == models.front());
+    REQUIRE(!session->pendingModel().has_value());
+
+    render::RecordingRenderer recorder;
+    session->render(recorder, Aspect);
+    REQUIRE(recorder.meshes.size() == 1);
+    REQUIRE(recorder.meshes.front().shape == core::MeshShape::Custom);
+    REQUIRE(recorder.meshes.front().customMesh != nullptr);
+    REQUIRE(recorder.meshes.front().customMesh->triangles.size() == 6);
+
+    std::filesystem::remove_all(tempRoot, error);
+}
+
 } // namespace
 
 int main() {
@@ -754,6 +799,7 @@ int main() {
     testSceneRendering();
     testNetworkedScenes();
     testScenePortalTransitions();
+    testCustomModelPlacementAndRendering();
     if (failures != 0) {
         std::cerr << failures << " editor test failure(s)\n";
         return EXIT_FAILURE;

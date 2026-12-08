@@ -11,6 +11,7 @@
 #include "mario/core/Level.hpp"
 #include "mario/core/LevelStore.hpp"
 #include "mario/core/Math3D.hpp"
+#include "mario/core/MeshAsset.hpp"
 #include "mario/core/World.hpp"
 #include "mario/editor/EditorPlayIntegration.hpp"
 #include "mario/editor/INetworkPlaySession.hpp"
@@ -72,6 +73,7 @@ struct RenderMesh {
     core::Vec3 rotation{};
     core::Vec3 scale{32.0F, 32.0F, 32.0F};
     core::Color color{};
+    std::filesystem::path modelPath;
     bool selected = false;
     bool hasMovement = false;
     bool preview = false;
@@ -137,7 +139,11 @@ public:
 
     // Mesh placement (3D scenes)
     void beginMeshPlacement(core::MeshShape shape);
+    void beginCustomMeshPlacement(const std::filesystem::path& modelPath);
     [[nodiscard]] std::optional<core::MeshShape> pendingMesh() const noexcept;
+    [[nodiscard]] const std::optional<std::filesystem::path>& pendingModel() const noexcept;
+    [[nodiscard]] std::vector<std::filesystem::path> availableModels() const;
+    void reloadModels();
     core::GameObject* placeMeshAt(core::Vec3 groundPosition);
     // Left click in a 3D scene.
     void clickRay(const core::Ray& ray);
@@ -224,6 +230,8 @@ private:
     std::optional<core::StableId> selected_;
     std::optional<std::size_t> pendingTile_;
     std::optional<core::MeshShape> pendingMesh_;
+    std::optional<std::filesystem::path> pendingModel_;
+    core::MeshAssetCache meshCache_;
     std::set<core::StableId> overlappingScripts_;
     Camera2D camera2D_{};
     float snapStep_ = GridSize;

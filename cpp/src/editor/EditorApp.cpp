@@ -381,6 +381,12 @@ struct EditorApp::Impl {
                 }
             });
         } else if (auto* mesh = selected->meshRenderer()) {
+            if (mesh->shape == core::MeshShape::Custom) {
+                ui::propertyRow("Model", [&] {
+                    const std::string name = mesh->modelPath.empty() ? "(none)" : mesh->modelPath.filename().string();
+                    ImGui::TextUnformatted(name.c_str());
+                });
+            }
             ui::propertyRow("Color", [&] {
                 float color[4] = {mesh->color.r, mesh->color.g, mesh->color.b, mesh->color.a};
                 if (ImGui::ColorEdit4("##meshcolor", color)) {
@@ -505,12 +511,28 @@ struct EditorApp::Impl {
             ui::sectionHeader(MARIO_ICON_CUBE, "Meshes");
             ui::hint("Choose a shape, then click the ground");
             const auto pending = session->pendingMesh();
+            const auto& pendingModel = session->pendingModel();
             if (ImGui::Selectable("Cube", pending == core::MeshShape::Cube)) {
                 session->beginMeshPlacement(core::MeshShape::Cube);
             }
             if (ImGui::Selectable("Plane", pending == core::MeshShape::Plane)) {
                 session->beginMeshPlacement(core::MeshShape::Plane);
             }
+            ImGui::Separator();
+            ui::sectionHeader(MARIO_ICON_CUBE, "Blender Models (.obj)");
+            const auto models = session->availableModels();
+            if (models.empty()) {
+                ui::hint("Export .obj from Blender into assets/models/");
+            } else {
+                for (const auto& model : models) {
+                    const bool isSelected = pending == core::MeshShape::Custom && pendingModel && *pendingModel == model;
+                    const std::string label = model.filename().string() + "##model";
+                    if (ImGui::Selectable(label.c_str(), isSelected)) {
+                        session->beginCustomMeshPlacement(model);
+                    }
+                }
+            }
+            if (ImGui::Button("Reload Models")) { session->reloadModels(); }
             if (pending && ImGui::Button("Cancel placement")) { session->cancelPlacement(); }
             ImGui::Separator();
             ui::hint("Right-drag: orbit camera");

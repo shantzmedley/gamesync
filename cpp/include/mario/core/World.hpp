@@ -102,12 +102,13 @@ struct ScriptedMovement {
     nlohmann::json preservedComponent = nlohmann::json::object();
 };
 
-enum class MeshShape { Cube, Plane };
+enum class MeshShape { Cube, Plane, Custom };
 
 struct MeshRenderer {
     StableId id = 0;
     MeshShape shape = MeshShape::Cube;
     Color color{};
+    std::filesystem::path modelPath;
     nlohmann::json preservedComponent = nlohmann::json::object();
 };
 
@@ -140,6 +141,7 @@ public:
 
     GameObject& createSpriteObject(std::size_t tileIndex, Vec2 position, const std::filesystem::path& spriteSheetPath);
     GameObject& createMeshObject(MeshShape shape, Vec3 position);
+    GameObject& createCustomMeshObject(const std::filesystem::path& modelPath, Vec3 position);
 
     Movement& addMovement(GameObject& object);
     bool removeMovement(GameObject& object);

@@ -14,6 +14,7 @@
 
 #include "mario/core/Level.hpp"
 #include "mario/core/Math3D.hpp"
+#include "mario/core/MeshAsset.hpp"
 
 namespace {
 
@@ -461,6 +462,61 @@ void testMath3D() {
             "A ray beside a box must miss it");
 }
 
+void testObjLoadingAndCustomMeshRoundTrip(const ProjectPaths& paths) {
+    using namespace mario::core;
+
+    const std::string obj = R"(
+# Blender-style quad + triangle with negative indices and v/vt/vn faces
+v 0 0 0
+v 2 0 0
+v 2 0 2
+v 0 0 2
+v 1 2 1
+vt 0 0
+vn 0 1 0
+f 1/1/1 2/1/1 3/1/1 4/1/1
+f -5 -4 -1
+)";
+    const auto mesh = parseObjString(obj);
+    require(mesh.triangles.size() == 3, "Quad must triangulate into 2 triangles plus 1 triangle = 3");
+    for (const auto& tri : mesh.triangles) {
+        for (const auto& v : tri.vertices) {
+            require(v.x >= -0.51F && v.x <= 0.51F && v.y >= -0.51F && v.y <= 0.51F && v.z >= -0.51F && v.z <= 0.51F,
+                    "Normalized OBJ vertices must fit within [-0.5, 0.5]");
+        }
+    }
+
+    const auto samplePath = paths.resolveModel("assets/models/pyramid.obj");
+    const auto sampleMesh = loadObjFile(samplePath);
+    require(sampleMesh.triangles.size() == 6,
+            "Sample pyramid.obj must load with 6 triangles (2 base + 4 sides)");
+
+    const auto snowmanPath = paths.resolveModel("assets/models/snowman.obj");
+    const auto snowmanMesh = loadObjFile(snowmanPath);
+    require(!snowmanMesh.triangles.empty(), "snowman.obj must load non-empty triangles");
+    const bool hasCarrotOrange = std::any_of(snowmanMesh.triangles.begin(), snowmanMesh.triangles.end(), [](const auto& t) {
+        return t.color.r > 0.9F && t.color.g < 0.5F && t.color.b < 0.2F;
+    });
+    require(hasCarrotOrange, "snowman.obj must load Kd material colors from snowman.mtl");
+
+    Level level;
+    auto& arena = level.addScene("Arena", SceneKind::ThreeD);
+    arena.world.createCustomMeshObject(samplePath, {16.0F, 16.0F, 16.0F});
+    const auto saved = LevelIO::saveLevelString(level, paths);
+    require(saved.find("\"shape\": \"custom\"") != std::string::npos, "Custom mesh shape was not serialized");
+    require(saved.find("assets/models/pyramid.obj") != std::string::npos,
+            "Custom mesh model path was not serialized portably");
+
+    const auto reloaded = LevelIO::loadLevelString(saved, paths, "custom-mesh-roundtrip");
+    const auto* reloadedArena = reloaded.find(arena.id);
+    require(reloadedArena != nullptr && reloadedArena->world.objects().size() == 1,
+            "Custom mesh object did not round-trip");
+    const auto* renderer = reloadedArena->world.objects().front().meshRenderer();
+    require(renderer != nullptr && renderer->shape == MeshShape::Custom,
+            "Custom mesh shape did not round-trip");
+    require(renderer->modelPath == samplePath, "Custom mesh modelPath did not resolve back to the file");
+}
+
 } // namespace
 
 int main() {
@@ -474,6 +530,7 @@ int main() {
         testMovementAndPlayerTile(paths);
         testScenesAndMeshes(paths);
         testMath3D();
+        testObjLoadingAndCustomMeshRoundTrip(paths);
         std::cout << "All Mario core tests passed\n";
         return 0;
     } catch (const std::exception& error) {

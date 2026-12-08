@@ -101,7 +101,7 @@ GameObject& World::createSpriteObject(const std::size_t tileIndex, const Vec2 po
 GameObject& World::createMeshObject(const MeshShape shape, const Vec3 position) {
     GameObject object;
     object.id = nextObjectId_++;
-    object.name = shape == MeshShape::Cube ? "Cube" : "Plane";
+    object.name = shape == MeshShape::Cube ? "Cube" : shape == MeshShape::Plane ? "Plane" : "Mesh";
     object.transform.position = position;
     object.transform.scale = defaultMeshScale(shape);
 
@@ -115,12 +115,33 @@ GameObject& World::createMeshObject(const MeshShape shape, const Vec3 position) 
     return objects_.back();
 }
 
+GameObject& World::createCustomMeshObject(const std::filesystem::path& modelPath, const Vec3 position) {
+    GameObject object;
+    object.id = nextObjectId_++;
+    const auto stem = modelPath.stem().string();
+    object.name = stem.empty() ? "Model" : stem;
+    object.transform.position = position;
+    object.transform.scale = defaultMeshScale(MeshShape::Custom);
+
+    MeshRenderer renderer;
+    renderer.id = nextComponentId_++;
+    renderer.shape = MeshShape::Custom;
+    renderer.color = defaultMeshColor(MeshShape::Custom);
+    renderer.modelPath = modelPath;
+    object.components.emplace_back(std::move(renderer));
+
+    objects_.emplace_back(std::move(object));
+    return objects_.back();
+}
+
 Vec3 defaultMeshScale(const MeshShape shape) {
-    return shape == MeshShape::Cube ? Vec3{32.0F, 32.0F, 32.0F} : Vec3{320.0F, 1.0F, 320.0F};
+    return shape == MeshShape::Plane ? Vec3{320.0F, 1.0F, 320.0F} : Vec3{32.0F, 32.0F, 32.0F};
 }
 
 Color defaultMeshColor(const MeshShape shape) {
-    return shape == MeshShape::Cube ? Color{0.85F, 0.45F, 0.25F, 1.0F} : Color{0.35F, 0.55F, 0.35F, 1.0F};
+    if (shape == MeshShape::Plane) { return Color{0.35F, 0.55F, 0.35F, 1.0F}; }
+    if (shape == MeshShape::Custom) { return Color{1.0F, 1.0F, 1.0F, 1.0F}; }
+    return Color{0.85F, 0.45F, 0.25F, 1.0F};
 }
 
 Movement& World::addMovement(GameObject& object) {
