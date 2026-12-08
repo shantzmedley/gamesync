@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -105,47 +106,82 @@ Json vec3Json(const Vec3 value) { return Json{{"x", value.x}, {"y", value.y}, {"
 
 Json colorJson(const Color value) { return Json{{"x", value.r}, {"y", value.g}, {"z", value.b}, {"w", value.a}}; }
 
-SpriteRenderer readSpriteRenderer(const Json& component, const ProjectPaths& paths, const std::string_view source,
-                                  const std::string& location) {
-    const auto& properties = required(component, "properties", source, location);
-    const auto& spriteJson = required(properties, "sprite", source, location + ".properties");
-    const auto& textureJson = required(spriteJson, "texture", source, location + ".properties.sprite");
-    const auto& coordinates = required(spriteJson, "textureCoords", source, location + ".properties.sprite");
+Sprite readSprite(const Json& spriteJson, const ProjectPaths& paths, const std::string_view source,
+                  const std::string& location) {
+    const auto& textureJson = required(spriteJson, "texture", source, location);
+    const auto& coordinates = required(spriteJson, "textureCoords", source, location);
     if (!coordinates.is_array() || coordinates.size() != 4) {
-        fail(source, location + ".properties.sprite.textureCoords", "expected exactly 4 coordinates");
+        fail(source, location + ".textureCoords", "expected exactly 4 coordinates");
     }
 
-    SpriteRenderer renderer;
-    renderer.id = stableId(required(properties, "UniqueId", source, location + ".properties"), source,
-                           location + ".properties.UniqueId");
-    renderer.sprite.width = finiteFloat(required(spriteJson, "width", source, location + ".properties.sprite"), source,
-                                        location + ".properties.sprite.width");
-    renderer.sprite.height = finiteFloat(required(spriteJson, "height", source, location + ".properties.sprite"),
-                                         source, location + ".properties.sprite.height");
-    renderer.sprite.texture.pixelWidth =
-        valueAs<int>(required(textureJson, "width", source, location + ".properties.sprite.texture"), source,
-                     location + ".properties.sprite.texture.width", "an integer");
-    renderer.sprite.texture.pixelHeight =
-        valueAs<int>(required(textureJson, "height", source, location + ".properties.sprite.texture"), source,
-                     location + ".properties.sprite.texture.height", "an integer");
-    if (renderer.sprite.texture.pixelWidth <= 0 || renderer.sprite.texture.pixelHeight <= 0) {
-        fail(source, location + ".properties.sprite.texture", "dimensions must be positive");
+    Sprite sprite;
+    sprite.width = finiteFloat(required(spriteJson, "width", source, location), source, location + ".width");
+    sprite.height = finiteFloat(required(spriteJson, "height", source, location), source, location + ".height");
+    const auto textureLocation = location + ".texture";
+    sprite.texture.pixelWidth = valueAs<int>(required(textureJson, "width", source, textureLocation), source,
+                                             textureLocation + ".width", "an integer");
+    sprite.texture.pixelHeight = valueAs<int>(required(textureJson, "height", source, textureLocation), source,
+                                              textureLocation + ".height", "an integer");
+    if (sprite.texture.pixelWidth <= 0 || sprite.texture.pixelHeight <= 0) {
+        fail(source, textureLocation, "dimensions must be positive");
     }
 
     const auto assetId = textureJson.value("assetId", std::string{});
     const auto serializedPath =
-        valueAs<std::string>(required(textureJson, "filepath", source, location + ".properties.sprite.texture"), source,
-                             location + ".properties.sprite.texture.filepath", "a string");
-    renderer.sprite.texture.assetId =
+        valueAs<std::string>(required(textureJson, "filepath", source, textureLocation), source,
+                             textureLocation + ".filepath", "a string");
+    sprite.texture.assetId =
         assetId.empty() && portableFilename(serializedPath) == "spritesheet.png" ? "spritesheet" : assetId;
-    renderer.sprite.texture.resolvedPath = paths.resolveTexture(renderer.sprite.texture.assetId, serializedPath);
+    sprite.texture.resolvedPath = paths.resolveTexture(sprite.texture.assetId, serializedPath);
 
     for (std::size_t index = 0; index < coordinates.size(); ++index) {
-        renderer.sprite.textureCoordinates[index] = readVec2(
-            coordinates[index], source, location + ".properties.sprite.textureCoords[" + std::to_string(index) + "]");
+        sprite.textureCoordinates[index] =
+            readVec2(coordinates[index], source, location + ".textureCoords[" + std::to_string(index) + "]");
     }
-    renderer.tint = readColor(required(properties, "color", source, location + ".properties"), source,
-                              location + ".properties.color");
+    if (const auto animation = spriteJson.find("animation"); animation != spriteJson.end()) {
+        const auto animationLocation = location + ".animation";
+        const auto& animationJson = *animation;
+        SpriteAnimation settings;
+        settings.frameWidth = valueAs<int>(required(animationJson, "frameWidth", source, animationLocation), source,
+                                           animationLocation + ".frameWidth", "an integer");
+        settings.frameHeight = valueAs<int>(required(animationJson, "frameHeight", source, animationLocation), source,
+                                            animationLocation + ".frameHeight", "an integer");
+        settings.frameCount = valueAs<int>(required(animationJson, "frameCount", source, animationLocation), source,
+                                           animationLocation + ".frameCount", "an integer");
+        settings.framesPerSecond = finiteFloat(required(animationJson, "framesPerSecond", source, animationLocation),
+                                               source, animationLocation + ".framesPerSecond");
+        settings.loop = valueAs<bool>(required(animationJson, "loop", source, animationLocation), source,
+                                      animationLocation + ".loop", "a boolean");
+        if (settings.frameWidth <= 0 || settings.frameHeight <= 0 || settings.frameCount <= 0 ||
+            settings.framesPerSecond <= 0.0F) {
+            fail(source, animationLocation, "frame dimensions, frame count, and frame rate must be positive");
+        }
+        if (sprite.texture.pixelWidth % settings.frameWidth != 0 ||
+            sprite.texture.pixelHeight % settings.frameHeight != 0) {
+            fail(source, animationLocation, "frame dimensions must evenly divide the texture dimensions");
+        }
+        const auto columns = sprite.texture.pixelWidth / settings.frameWidth;
+        const auto rows = sprite.texture.pixelHeight / settings.frameHeight;
+        const auto frameCapacity = static_cast<std::int64_t>(columns) * rows;
+        if (settings.frameCount > frameCapacity) {
+            fail(source, animationLocation, "frame count exceeds the number of frames in the texture");
+        }
+        sprite.animation = settings;
+    }
+    return sprite;
+}
+
+SpriteRenderer readSpriteRenderer(const Json& component, const ProjectPaths& paths, const std::string_view source,
+                                  const std::string& location) {
+    const auto& properties = required(component, "properties", source, location);
+    const auto propertiesLocation = location + ".properties";
+    SpriteRenderer renderer;
+    renderer.id = stableId(required(properties, "UniqueId", source, propertiesLocation), source,
+                           propertiesLocation + ".UniqueId");
+    renderer.sprite = readSprite(required(properties, "sprite", source, propertiesLocation), paths, source,
+                                 propertiesLocation + ".sprite");
+    renderer.tint = readColor(required(properties, "color", source, propertiesLocation), source,
+                              propertiesLocation + ".color");
     renderer.preservedComponent = component;
     return renderer;
 }
@@ -327,6 +363,33 @@ GameObject readObject(const Json& objectJson, const ProjectPaths& paths, const s
     return object;
 }
 
+void writeSprite(Json& output, const Sprite& sprite, const ProjectPaths& paths) {
+    if (!output.is_object()) { output = Json::object(); }
+    output["width"] = sprite.width;
+    output["height"] = sprite.height;
+
+    auto& texture = output["texture"];
+    if (!texture.is_object()) { texture = Json::object(); }
+    texture["assetId"] = sprite.texture.assetId;
+    texture["filepath"] = paths.portableTexturePath(sprite.texture.resolvedPath);
+    texture["width"] = sprite.texture.pixelWidth;
+    texture["height"] = sprite.texture.pixelHeight;
+
+    output["textureCoords"] = Json::array();
+    for (const auto coordinate : sprite.textureCoordinates) {
+        output["textureCoords"].push_back(vec2Json(coordinate));
+    }
+    if (sprite.animation) {
+        output["animation"] = Json{{"frameWidth", sprite.animation->frameWidth},
+                                    {"frameHeight", sprite.animation->frameHeight},
+                                    {"frameCount", sprite.animation->frameCount},
+                                    {"framesPerSecond", sprite.animation->framesPerSecond},
+                                    {"loop", sprite.animation->loop}};
+    } else {
+        output.erase("animation");
+    }
+}
+
 Json writeSpriteRenderer(const SpriteRenderer& renderer, const ProjectPaths& paths) {
     Json component = renderer.preservedComponent.is_object() ? renderer.preservedComponent : Json::object();
     component["type"] = SpriteRendererType;
@@ -334,23 +397,7 @@ Json writeSpriteRenderer(const SpriteRenderer& renderer, const ProjectPaths& pat
     if (!properties.is_object()) { properties = Json::object(); }
     properties["UniqueId"] = renderer.id;
     properties["color"] = colorJson(renderer.tint);
-
-    auto& sprite = properties["sprite"];
-    if (!sprite.is_object()) { sprite = Json::object(); }
-    sprite["width"] = renderer.sprite.width;
-    sprite["height"] = renderer.sprite.height;
-
-    auto& texture = sprite["texture"];
-    if (!texture.is_object()) { texture = Json::object(); }
-    texture["assetId"] = renderer.sprite.texture.assetId;
-    texture["filepath"] = paths.portableTexturePath(renderer.sprite.texture.resolvedPath);
-    texture["width"] = renderer.sprite.texture.pixelWidth;
-    texture["height"] = renderer.sprite.texture.pixelHeight;
-
-    sprite["textureCoords"] = Json::array();
-    for (const auto coordinate : renderer.sprite.textureCoordinates) {
-        sprite["textureCoords"].push_back(vec2Json(coordinate));
-    }
+    writeSprite(properties["sprite"], renderer.sprite, paths);
     return component;
 }
 
@@ -566,6 +613,21 @@ int schemaVersion(const Json& document, const std::string_view sourceName) {
     return schema->get<int>();
 }
 
+void readPlayerSprite(World& world, const Json& document, const ProjectPaths& paths, const std::string_view sourceName,
+                      const std::string& location) {
+    if (const auto player = document.find("playerSprite"); player != document.end()) {
+        world.setPlayerSprite(readSprite(*player, paths, sourceName, location));
+    }
+}
+
+void writePlayerSprite(Json& document, const World& world, const ProjectPaths& paths) {
+    if (const auto& player = world.playerSprite()) {
+        writeSprite(document["playerSprite"], *player, paths);
+    } else {
+        document.erase("playerSprite");
+    }
+}
+
 // Legacy root array or a schemaVersion 1 object.
 World worldFromDocument(const Json& document, const ProjectPaths& paths, const std::string_view sourceName) {
     if (document.is_array()) { return readWorld(document, paths, sourceName, ""); }
@@ -578,6 +640,7 @@ World worldFromDocument(const Json& document, const ProjectPaths& paths, const s
     world.documentMetadata = document;
     world.documentMetadata.erase("schemaVersion");
     world.documentMetadata.erase("objects");
+    readPlayerSprite(world, document, paths, sourceName, "playerSprite");
     return world;
 }
 
@@ -627,6 +690,7 @@ Level levelFromScenes(const Json& document, const ProjectPaths& paths, const std
             readWorld(required(sceneJson, "objects", sourceName, location), paths, sourceName, location + ".");
         scene.world.documentMetadata = sceneJson;
         for (const char* key : {"id", "name", "kind", "camera", "objects"}) { scene.world.documentMetadata.erase(key); }
+        readPlayerSprite(scene.world, sceneJson, paths, sourceName, location + ".playerSprite");
         scenes.push_back(std::move(scene));
     }
 
@@ -693,6 +757,7 @@ std::string LevelIO::saveString(const World& world, const ProjectPaths& paths) {
     Json document = world.documentMetadata.is_object() ? world.documentMetadata : Json::object();
     document["schemaVersion"] = CurrentSchemaVersion;
     document["objects"] = objectsJson(world, paths);
+    writePlayerSprite(document, world, paths);
     return document.dump(2) + "\n";
 }
 
@@ -738,6 +803,7 @@ std::string LevelIO::saveLevelString(const Level& level, const ProjectPaths& pat
                                    {"pitch", scene.camera.pitchDegrees},
                                    {"distance", scene.camera.distance}};
         sceneJson["objects"] = objectsJson(scene.world, paths);
+        writePlayerSprite(sceneJson, scene.world, paths);
         document["scenes"].push_back(std::move(sceneJson));
     }
     return document.dump(2) + "\n";

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <set>
@@ -58,6 +59,7 @@ struct RenderSprite {
     core::Vec2 position{};
     core::Vec2 size{32.0F, 32.0F};
     std::array<core::Vec2, 4> textureCoordinates{};
+    std::filesystem::path texturePath;
     core::Color tint{};
     int zIndex = 0;
     bool selected = false;
@@ -87,6 +89,7 @@ struct RenderPlayer {
     float size = 32.0F;
     bool local = false;
     std::array<core::Vec2, 4> textureCoordinates{};
+    std::filesystem::path texturePath;
     // Sprite tint for 2D scenes: white for the local player.
     core::Color tint{};
     // Identifying color, used for the player's cube in 3D scenes.
@@ -132,6 +135,9 @@ public:
 
     // Sprite placement (2D scenes)
     void beginPlacement(std::size_t tileIndex);
+    void beginLanternSeedPlacement();
+    [[nodiscard]] const core::Sprite& lanternSeedSprite() const noexcept;
+    [[nodiscard]] bool pendingLanternSeed() const noexcept;
     [[nodiscard]] std::optional<std::size_t> pendingTile() const noexcept;
     core::GameObject* placeAt(core::Vec2 worldPosition);
     // Left click in a 2D scene: place, select, or report that editing is locked.
@@ -184,6 +190,7 @@ public:
     core::ScriptedMovement* scriptedOnSelected();
     bool removeScriptedFromSelected();
     void setPlayerTile(std::size_t tileIndex);
+    bool useSelectedSpriteForPlayer();
 
     // Play
     [[nodiscard]] bool playAvailable() const noexcept;
@@ -227,8 +234,10 @@ private:
     std::unique_ptr<core::ILevelStore> store_;
     core::Level level_;
     EditorPlayIntegration play_;
+    core::Sprite lanternSeedSprite_;
     std::optional<core::StableId> selected_;
     std::optional<std::size_t> pendingTile_;
+    bool pendingLanternSeed_ = false;
     std::optional<core::MeshShape> pendingMesh_;
     std::optional<std::filesystem::path> pendingModel_;
     core::MeshAssetCache meshCache_;

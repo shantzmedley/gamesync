@@ -61,11 +61,20 @@ struct TextureReference {
     int pixelHeight = 32;
 };
 
+struct SpriteAnimation {
+    int frameWidth = 0;
+    int frameHeight = 0;
+    int frameCount = 1;
+    float framesPerSecond = 0.0F;
+    bool loop = true;
+};
+
 struct Sprite {
     float width = 16.0F;
     float height = 16.0F;
     TextureReference texture{};
     std::array<Vec2, 4> textureCoordinates{{{1.0F, 1.0F}, {1.0F, 0.0F}, {0.0F, 0.0F}, {0.0F, 1.0F}}};
+    std::optional<SpriteAnimation> animation;
 };
 
 struct SpriteRenderer {
@@ -140,6 +149,7 @@ public:
     [[nodiscard]] const GameObject* find(StableId id) const;
 
     GameObject& createSpriteObject(std::size_t tileIndex, Vec2 position, const std::filesystem::path& spriteSheetPath);
+    GameObject& createSpriteObject(Sprite sprite, Vec2 position, std::string name);
     GameObject& createMeshObject(MeshShape shape, Vec3 position);
     GameObject& createCustomMeshObject(const std::filesystem::path& modelPath, Vec3 position);
 
@@ -153,6 +163,8 @@ public:
 
     [[nodiscard]] std::size_t playerTile() const;
     void setPlayerTile(std::size_t tileIndex);
+    [[nodiscard]] const std::optional<Sprite>& playerSprite() const noexcept;
+    void setPlayerSprite(Sprite sprite);
 
     void replaceObjects(std::vector<GameObject> objects);
     void recalculateNextIds();
@@ -164,6 +176,7 @@ public:
 
 private:
     std::vector<GameObject> objects_;
+    std::optional<Sprite> playerSprite_;
     StableId nextObjectId_ = 1;
     StableId nextComponentId_ = 1;
 };

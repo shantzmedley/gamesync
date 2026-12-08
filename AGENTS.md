@@ -10,7 +10,9 @@
 
 - `CMakeLists.txt` / `CMakePresets.json` — Build configuration and presets (`windows-x64-debug`, `windows-x64-release`, `wsl2-debug`, `wsl2-release`).
 - `level.txt` — The checked-in multi-scene level file (`schemaVersion: 2`).
-- `assets/images/spritesheet.png` — 224x32 spritesheet of 16x16 tiles (14 columns x 2 rows, 26 palette tiles).
+- `assets/images/spritesheet.png` — Neutral square texture that retains the legacy 224x32 sheet layout (14 columns of 16x16 tiles) so existing tile UVs and `playerTile` values still work. The 2D palette exposes one Square entry and a separate Lantern Seed entry; both support dragging into the viewport or clicking to place.
+- `assets/sprites/lantern_seed.blend` — Original 2D Lantern Seed character and its one-second idle loop, authored in the `Lantern Seed - Idle` scene. Run `assets/sprites/export_lantern_seed.py` in Blender's Scripting workspace with this file open to regenerate `lantern_seed_idle.png` (60 transparent 64x64 frames at 60 fps). Both checked-in 2D scenes use it as the player sprite at the standard 32x32 world-unit size; `Main` also contains a placeable sample at the same size.
+- 2D player appearance is stored per scene as an optional `playerSprite` using the same sprite JSON format as a SpriteRenderer's `sprite` (including the optional `animation`). **Use selected sprite** copies the selected object's sprite data, not its transform or ID; choosing Square in the player section clears the custom appearance.
 - `assets/models/*.obj` — Wavefront `.obj` (+ optional `.mtl` `Kd` diffuse colors) 3D models (e.g. exported from Blender) automatically discovered in 3D scenes via `EditorSession::availableModels()`, unit-normalized by `core::MeshAsset`, cached in `core::MeshAssetCache`, and serialized portably in `level.txt` under `"shape": "custom"` + `"model": "assets/models/<file>.obj"`.
 - `.mcp.json` — Workspace MCP config exposing the local `blender` MCP server (`uvx blender-mcp`, paired with the enabled `blender_mcp` addon in Blender 5.0) to all models running in this harness. Export models as `.obj` + `.mtl` (`forward_axis='NEGATIVE_Z'`, `up_axis='Y'`) into `assets/models/` so they appear immediately in 3D scenes.
 - `cpp/include/mario/` & `cpp/src/`:
@@ -45,9 +47,9 @@ Game-specific behaviors live one-per-file in `cpp/src/gamescripts/` and self-reg
 
 ## Current Scenes in `level.txt`
 
-- **Scene `1` (`Main`, `2d`)** — Active starting scene. Contains the Mario sprite (`UniqueId: 3`, `(0, 384)`) with `mario.components.ScenePortal` targeting scene `7` (`Scene 3`).
+- **Scene `1` (`Main`, `2d`)** — Active starting scene. Contains a square portal (`UniqueId: 3`, `(0, 384)`) targeting scene `7` (`Scene 3`).
 - **Scene `6` (`Scene 2`, `3d`)** — 3D scene with a cube.
-- **Scene `7` (`Scene 3`, `2d`)** — Contains the Goomba sprite (`UniqueId: 1`, `(864, 160)`) with `mario.components.ScenePortal` targeting scene `1` (`Main`).
+- **Scene `7` (`Scene 3`, `2d`)** — Contains a square portal (`UniqueId: 1`, `(864, 160)`) targeting scene `1` (`Main`).
 
 ## Play Mode & Networking Notes
 

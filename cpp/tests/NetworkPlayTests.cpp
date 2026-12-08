@@ -182,7 +182,7 @@ void testCheckedInLevelScenePortals(const ProjectPaths& paths) {
     }
     require(localPos().has_value(), "SyncVibe never assigned local player");
 
-    // Walk toward the Mario sprite at (0, 384) on Main (id 1) until Scene 3 (id 7) loads.
+    // Walk toward the square portal on Main until Scene 3 loads.
     const auto walkToward = [&](const mario::core::Vec2 target, const mario::core::StableId expectedScene) {
         mario::core::Vec2 lastPos = *localPos();
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -206,15 +206,17 @@ void testCheckedInLevelScenePortals(const ProjectPaths& paths) {
         return lastPos;
     };
 
-    const auto posAtMario = walkToward({0.0F, 384.0F}, 7);
+    const auto posAtForwardPortal = walkToward({0.0F, 384.0F}, 7);
     const auto posInScene3 = *localPos();
-    require(std::abs(posInScene3.x - posAtMario.x) < 10.0F && std::abs(posInScene3.y - posAtMario.y) < 10.0F,
+    require(std::abs(posInScene3.x - posAtForwardPortal.x) < 10.0F &&
+                std::abs(posInScene3.y - posAtForwardPortal.y) < 10.0F,
             "Player position was not preserved when entering Scene 3");
 
-    // Walk toward the Goomba sprite at (864, 160) on Scene 3 (id 7) until Main (id 1) loads.
-    const auto posAtGoomba = walkToward({864.0F, 160.0F}, 1);
+    // Walk toward the square portal on Scene 3 until Main loads.
+    const auto posAtReturnPortal = walkToward({864.0F, 160.0F}, 1);
     const auto posBackInMain = *localPos();
-    require(std::abs(posBackInMain.x - posAtGoomba.x) < 10.0F && std::abs(posBackInMain.y - posAtGoomba.y) < 10.0F,
+    require(std::abs(posBackInMain.x - posAtReturnPortal.x) < 10.0F &&
+                std::abs(posBackInMain.y - posAtReturnPortal.y) < 10.0F,
             "Player position was not preserved when returning to Main");
 
     session.stopPlay();

@@ -1,5 +1,5 @@
 {
-  "activeScene": 6,
+  "activeScene": 1,
   "scenes": [
     {
       "camera": {
@@ -67,7 +67,7 @@
               "type": "mario.components.ScenePortal"
             }
           ],
-          "name": "Sprite_Object_Gen",
+          "name": "Scene Portal",
           "transform": {
             "position": {
               "x": 0.0,
@@ -88,7 +88,42 @@
           "zIndex": 0
         }
       ],
-      "playerTile": 3
+      "playerSprite": {
+        "animation": {
+          "frameCount": 60,
+          "frameHeight": 64,
+          "frameWidth": 64,
+          "framesPerSecond": 60.0,
+          "loop": true
+        },
+        "height": 64.0,
+        "texture": {
+          "assetId": "lantern_seed_idle",
+          "filepath": "assets/sprites/lantern_seed_idle.png",
+          "height": 64,
+          "width": 3840
+        },
+        "textureCoords": [
+          {
+            "x": 0.01666666753590107,
+            "y": 1.0
+          },
+          {
+            "x": 0.01666666753590107,
+            "y": 0.0
+          },
+          {
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "x": 0.0,
+            "y": 1.0
+          }
+        ],
+        "width": 64.0
+      },
+      "playerTile": 0
     },
     {
       "camera": {
@@ -286,7 +321,7 @@
               "type": "mario.components.ScenePortal"
             }
           ],
-          "name": "Sprite_Object_Gen",
+          "name": "Scene Portal",
           "transform": {
             "position": {
               "x": 864.0,
@@ -306,7 +341,42 @@
           },
           "zIndex": 0
         }
-      ]
+      ],
+      "playerSprite": {
+        "animation": {
+          "frameCount": 60,
+          "frameHeight": 64,
+          "frameWidth": 64,
+          "framesPerSecond": 60.0,
+          "loop": true
+        },
+        "height": 64.0,
+        "texture": {
+          "assetId": "lantern_seed_idle",
+          "filepath": "assets/sprites/lantern_seed_idle.png",
+          "height": 64,
+          "width": 3840
+        },
+        "textureCoords": [
+          {
+            "x": 0.01666666753590107,
+            "y": 1.0
+          },
+          {
+            "x": 0.01666666753590107,
+            "y": 0.0
+          },
+          {
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "x": 0.0,
+            "y": 1.0
+          }
+        ],
+        "width": 64.0
+      }
     }
   ],
   "schemaVersion": 2

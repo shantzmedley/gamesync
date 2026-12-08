@@ -86,6 +86,64 @@ void testPlaceSelectAndSave() {
     REQUIRE(world.playerTile() == 5);
 }
 
+void testAnimatedSpritePlayback() {
+    Fixture fixture;
+    auto session = fixture.makeSession();
+    session->beginPlacement(0);
+    session->beginLanternSeedPlacement();
+    REQUIRE(!session->pendingTile());
+    REQUIRE(session->pendingLanternSeed());
+    const auto sheet = session->paths().assetsRoot() / "sprites" / "lantern_seed_idle.png";
+    const core::Vec2 cursor{69.0F, 71.0F};
+    const auto preview = session->renderSprites(cursor);
+    REQUIRE(preview.size() == 1);
+    if (!preview.empty()) {
+        REQUIRE(preview.front().preview && preview.front().texturePath == sheet);
+        REQUIRE(preview.front().position.x == 64.0F && preview.front().position.y == 64.0F);
+    }
+    session->clickAt(cursor);
+    REQUIRE(!session->pendingLanternSeed());
+    const auto* object = session->selectedObject();
+    REQUIRE(object != nullptr && object->name == "Lantern Seed");
+    if (object != nullptr) {
+        REQUIRE(object->transform.position.x == 64.0F && object->transform.position.y == 64.0F);
+    }
+    REQUIRE(session->useSelectedSpriteForPlayer());
+    REQUIRE(session->save());
+    REQUIRE(session->loadLevel());
+
+    REQUIRE(session->startLocalPlay());
+    session->update(0.1F);
+    render::RecordingRenderer recorder;
+    session->render(recorder, Aspect);
+    REQUIRE(recorder.sprites.size() == 2);
+    for (const auto& draw : recorder.sprites) {
+        REQUIRE(draw.texturePath == sheet);
+        REQUIRE(draw.size.x == GridSize && draw.size.y == GridSize);
+        REQUIRE(near(draw.textureCoordinates[2].x, 6.0F / 60.0F, 0.0001F));
+    }
+
+    session->update(0.91F);
+    const auto players = session->renderPlayers();
+    REQUIRE(players.size() == 1);
+    if (!players.empty()) { REQUIRE(near(players.front().textureCoordinates[2].x, 0.0F, 0.0001F)); }
+    session->stopPlay();
+
+    session->setPlayerTile(3);
+    REQUIRE(session->save());
+    REQUIRE(session->loadLevel());
+    REQUIRE(session->startLocalPlay());
+    session->update(0.1F);
+    recorder.clear();
+    session->render(recorder, Aspect);
+    REQUIRE(recorder.sprites.size() == 2);
+    if (recorder.sprites.size() == 2) {
+        REQUIRE(recorder.sprites.back().texturePath.empty());
+        REQUIRE(near(recorder.sprites.back().textureCoordinates[2].x, 3.0F / 14.0F, 0.0001F));
+    }
+    session->stopPlay();
+}
+
 void testDeleteSelected() {
     Fixture fixture;
     auto session = fixture.makeSession();
@@ -785,6 +843,7 @@ void testCustomModelPlacementAndRendering() {
 
 int main() {
     testPlaceSelectAndSave();
+    testAnimatedSpritePlayback();
     testDeleteSelected();
     testSnapToGrid();
     test2DCamera();

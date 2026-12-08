@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <filesystem>
 
 #include "mario/core/Math3D.hpp"
 #include "mario/core/MeshAsset.hpp"
@@ -22,6 +23,7 @@ struct SpriteDraw {
     core::Vec2 size{32.0F, 32.0F};
     std::array<core::Vec2, 4> textureCoordinates{};
     core::Color tint{};
+    std::filesystem::path texturePath;
 };
 
 // A unit primitive (cube: centered, side 1; plane: centered on XZ, side 1;

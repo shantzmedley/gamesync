@@ -102,8 +102,37 @@ void testCheckedInLevel(const ProjectPaths& paths) {
             "Legacy absolute spritesheet path did not resolve to repository fallback");
     require(firstRenderer->sprite.texture.assetId == "spritesheet",
             "Legacy spritesheet did not acquire portable asset ID");
+    require(!firstRenderer->sprite.animation, "Legacy sprite unexpectedly acquired animation settings");
     require(paths.resolveTexture("", R"(Z:\another-machine\spritesheet.png)") == paths.spriteSheet(),
             "Foreign Windows path did not use the cross-platform spritesheet fallback");
+}
+
+void testSpriteAnimationRoundTrip(const ProjectPaths& paths) {
+    World world;
+    auto& object = world.createSpriteObject(0, {}, paths.spriteSheet());
+    auto* renderer = object.spriteRenderer();
+    require(renderer != nullptr, "Animated sprite renderer was not created");
+    renderer->sprite.width = 64.0F;
+    renderer->sprite.height = 64.0F;
+    renderer->sprite.texture.assetId = "lantern_seed_idle";
+    renderer->sprite.texture.resolvedPath = paths.repositoryRoot() / "assets" / "sprites" / "lantern_seed_idle.png";
+    renderer->sprite.texture.pixelWidth = 3840;
+    renderer->sprite.texture.pixelHeight = 64;
+    renderer->sprite.animation = mario::core::SpriteAnimation{64, 64, 60, 60.0F, true};
+
+    const auto text = LevelIO::saveString(world, paths);
+    const auto loaded = LevelIO::loadString(text, paths, "animated-sprite");
+    const auto& animation = loaded.objects().front().spriteRenderer()->sprite.animation;
+    require(animation.has_value(), "Sprite animation did not survive save and load");
+    require(animation->frameWidth == 64 && animation->frameHeight == 64 && animation->frameCount == 60,
+            "Sprite animation frame geometry changed during save and load");
+    require(animation->framesPerSecond == 60.0F && animation->loop,
+            "Sprite animation timing changed during save and load");
+    require(loaded.objects().front().spriteRenderer()->sprite.texture.resolvedPath ==
+                renderer->sprite.texture.resolvedPath,
+            "Animated sprite texture path changed during save and load: expected " +
+                renderer->sprite.texture.resolvedPath.string() + ", got " +
+                loaded.objects().front().spriteRenderer()->sprite.texture.resolvedPath.string());
 }
 
 void testMalformedInput(const ProjectPaths& paths) {
@@ -160,7 +189,12 @@ void testUnknownComponentPreservation(const ProjectPaths& paths) {
 
 void testRoundTrip(const ProjectPaths& paths) {
     auto original = checkedInWorld(paths);
-    if (original.objects().empty()) { original.createSpriteObject(0, {}, paths.spriteSheet()); }
+    if (std::none_of(original.objects().begin(), original.objects().end(), [&paths](const auto& object) {
+            const auto* sprite = object.spriteRenderer();
+            return sprite != nullptr && sprite->sprite.texture.resolvedPath == paths.spriteSheet();
+        })) {
+        original.createSpriteObject(0, {}, paths.spriteSheet());
+    }
     const auto outputPath = uniqueTestPath("mario_core_roundtrip_level.json");
     struct Cleanup {
         std::filesystem::path path;
@@ -178,9 +212,14 @@ void testRoundTrip(const ProjectPaths& paths) {
         const auto& after = roundTrip.objects()[index];
         require(after.id == before.id, "Round-trip object ID changed");
         require(after.components.size() == before.components.size(), "Round-trip component count changed");
-        require(after.spriteRenderer()->id == before.spriteRenderer()->id, "Round-trip component ID changed");
-        require(after.spriteRenderer()->sprite.texture.resolvedPath == paths.spriteSheet(),
-                "Round-trip portable asset path did not resolve");
+        const auto* beforeSprite = before.spriteRenderer();
+        const auto* afterSprite = after.spriteRenderer();
+        require((beforeSprite == nullptr) == (afterSprite == nullptr), "Round-trip sprite component presence changed");
+        if (beforeSprite != nullptr && afterSprite != nullptr) {
+            require(afterSprite->id == beforeSprite->id, "Round-trip sprite component ID changed");
+            require(afterSprite->sprite.texture.resolvedPath == beforeSprite->sprite.texture.resolvedPath,
+                    "Round-trip portable asset path did not resolve");
+        }
     }
 
     const auto text = LevelIO::saveString(original, paths);
@@ -523,6 +562,7 @@ int main() {
     try {
         const ProjectPaths paths{std::filesystem::path{MARIO_SOURCE_DIR}};
         testCheckedInLevel(paths);
+        testSpriteAnimationRoundTrip(paths);
         testMalformedInput(paths);
         testUnknownComponentPreservation(paths);
         testRoundTrip(paths);

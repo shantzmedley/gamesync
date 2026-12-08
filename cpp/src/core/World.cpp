@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace mario::core {
 
@@ -80,18 +81,23 @@ const GameObject* World::find(const StableId id) const {
 
 GameObject& World::createSpriteObject(const std::size_t tileIndex, const Vec2 position,
                                       const std::filesystem::path& spriteSheetPath) {
-    if (tileIndex >= 26) { throw std::out_of_range("Sprite tile index must be in [0, 25]"); }
+    if (tileIndex >= PaletteTileCount) { throw std::out_of_range("Sprite tile index must be in [0, 25]"); }
+    Sprite sprite;
+    sprite.texture.resolvedPath = spriteSheetPath;
+    sprite.textureCoordinates = spriteCoordinatesForTile(tileIndex);
+    return createSpriteObject(std::move(sprite), position, "Square");
+}
 
+GameObject& World::createSpriteObject(Sprite sprite, const Vec2 position, std::string name) {
     GameObject object;
     object.id = nextObjectId_++;
-    object.name = "Sprite_Object_Gen";
+    object.name = std::move(name);
     object.transform.position = position;
     object.transform.scale = {32.0F, 32.0F, 32.0F};
 
     SpriteRenderer renderer;
     renderer.id = nextComponentId_++;
-    renderer.sprite.texture.resolvedPath = spriteSheetPath;
-    renderer.sprite.textureCoordinates = spriteCoordinatesForTile(tileIndex);
+    renderer.sprite = std::move(sprite);
     object.components.emplace_back(std::move(renderer));
 
     objects_.emplace_back(std::move(object));
@@ -206,7 +212,12 @@ void World::setPlayerTile(const std::size_t tileIndex) {
     if (tileIndex >= PaletteTileCount) { throw std::out_of_range("Player tile index must be in [0, 25]"); }
     if (!documentMetadata.is_object()) { documentMetadata = nlohmann::json::object(); }
     documentMetadata["playerTile"] = tileIndex;
+    playerSprite_.reset();
 }
+
+const std::optional<Sprite>& World::playerSprite() const noexcept { return playerSprite_; }
+
+void World::setPlayerSprite(Sprite sprite) { playerSprite_ = std::move(sprite); }
 
 void World::replaceObjects(std::vector<GameObject> objects) {
     objects_ = std::move(objects);

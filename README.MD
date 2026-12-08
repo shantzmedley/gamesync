@@ -127,8 +127,9 @@ C++-saved level in the old editor.
 
 The editor provides the `Inspector`, `tsea`, and `Game Viewport` panels. The
 viewport is a resizable 16:9 render target with the original Y-up 1280x672
-world projection and camera origin `(-250, 0)`. Choose one of the 26 palette
-tiles, then click the viewport to place it on the 32-unit grid. Save is
+world projection and camera origin `(-250, 0)`. Drag **Square** or **Lantern Seed**
+from the spritesheet palette onto the viewport, or click an entry and then click
+the viewport. Placement snaps to the grid, which defaults to 32 units. Save is
 available in the toolbar and also runs on normal exit. Saves are written and
 flushed to a unique sibling file before an atomic same-directory replacement;
 a pre-replace failure preserves the previous level. Save failures remain

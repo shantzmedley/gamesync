@@ -1,10 +1,12 @@
 #include "EditorApp.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -32,12 +34,25 @@
 namespace mario::editor {
 namespace {
 
+enum class PaletteSprite { Square, LanternSeed };
+constexpr char SpriteDragPayload[] = "MARIO_PALETTE_SPRITE";
+
 [[noreturn]] void sdlFailure(const std::string& operation) {
     throw std::runtime_error(operation + ": " + SDL_GetError());
 }
 
 ImTextureID textureId(const SDL_GPUTextureSamplerBinding* binding) {
     return static_cast<ImTextureID>(reinterpret_cast<std::intptr_t>(binding));
+}
+
+bool spriteButton(const char* label, const SDL_GPUTextureSamplerBinding* binding,
+                  const std::array<core::Vec2, 4>& coordinates, const bool selected) {
+    if (selected) { ImGui::PushStyleColor(ImGuiCol_Button, ui::ThemeColors::Accent); }
+    const bool clicked = ImGui::ImageButton(label, textureId(binding), {32.0F, 32.0F},
+                                            {coordinates[3].x, 1.0F - coordinates[3].y},
+                                            {coordinates[1].x, 1.0F - coordinates[1].y});
+    if (selected) { ImGui::PopStyleColor(); }
+    return clicked;
 }
 
 std::filesystem::path shaderDirectory() {
@@ -131,6 +146,10 @@ struct EditorApp::Impl {
         imguiRendererInitialized = true;
 
         renderer = std::make_unique<GpuRenderer>(device, shaderDirectory(), session->paths().spriteSheet());
+        const auto& lanternSheet = session->lanternSeedSprite().texture.resolvedPath;
+        if (std::filesystem::is_regular_file(lanternSheet)) {
+            lanternSeedBinding = renderer->spriteTextureBinding(lanternSheet);
+        }
         session->loadLevel();
 
         portInput = runOptions.port;
@@ -501,6 +520,25 @@ struct EditorApp::Impl {
         }
     }
 
+    void beginSpritePlacement(const PaletteSprite sprite) {
+        switch (sprite) {
+        case PaletteSprite::Square: session->beginPlacement(0); break;
+        case PaletteSprite::LanternSeed: session->beginLanternSeedPlacement(); break;
+        }
+    }
+
+    void placementSpriteButton(const char* label, const SDL_GPUTextureSamplerBinding* binding,
+                               const std::array<core::Vec2, 4>& coordinates, const PaletteSprite sprite,
+                               const bool selected) {
+        if (spriteButton(label, binding, coordinates, selected)) { beginSpritePlacement(sprite); }
+        ImGui::SetItemTooltip("%s", label);
+        if (ImGui::BeginDragDropSource()) {
+            ImGui::SetDragDropPayload(SpriteDragPayload, &sprite, sizeof(sprite));
+            ImGui::TextUnformatted(label);
+            ImGui::EndDragDropSource();
+        }
+    }
+
     void renderPalette() {
         ImGui::Begin("tsea");
         renderScenes();
@@ -539,22 +577,37 @@ struct EditorApp::Impl {
             ui::hint("Mouse wheel: zoom");
         } else {
             ui::sectionHeader(MARIO_ICON_SPRITE, "Spritesheet palette");
-            ui::hint("Choose a tile, then click Game Viewport");
-            if (const auto clicked = ui::tileGrid("place", textureId(renderer->spriteSheetBinding()),
-                                                  renderer->spriteSheetWidth(), renderer->spriteSheetHeight(),
-                                                  core::PaletteTileCount, 14, session->pendingTile(), 32.0F)) {
-                session->beginPlacement(*clicked);
+            ui::hint("Drag to Game Viewport, or click to select");
+            const auto squareCoordinates = core::spriteCoordinatesForTile(0);
+            placementSpriteButton("Square", renderer->spriteSheetBinding(), squareCoordinates, PaletteSprite::Square,
+                                  session->pendingTile().has_value());
+            if (lanternSeedBinding != nullptr) {
+                ImGui::SameLine();
+                placementSpriteButton("Lantern Seed", lanternSeedBinding, session->lanternSeedSprite().textureCoordinates,
+                                      PaletteSprite::LanternSeed, session->pendingLanternSeed());
+            } else {
+                ui::hint("Lantern Seed spritesheet not found in assets/sprites");
             }
-            if (session->pendingTile() && ImGui::Button("Cancel placement")) { session->cancelPlacement(); }
+            if ((session->pendingTile() || session->pendingLanternSeed()) && ImGui::Button("Cancel placement")) {
+                session->cancelPlacement();
+            }
 
             ImGui::Separator();
             ui::sectionHeader(MARIO_ICON_PLAYER, "Player sprite");
             ui::hint("Used for every player in this scene during play");
-            if (const auto clicked = ui::tileGrid("player", textureId(renderer->spriteSheetBinding()),
-                                                  renderer->spriteSheetWidth(), renderer->spriteSheetHeight(),
-                                                  core::PaletteTileCount, 14, session->world().playerTile(), 32.0F)) {
-                session->setPlayerTile(*clicked);
+            const auto& playerSprite = session->world().playerSprite();
+            if (playerSprite) {
+                const auto filename = playerSprite->texture.resolvedPath.filename().string();
+                ImGui::TextUnformatted(filename.c_str());
             }
+            const auto* selected = session->selectedObject();
+            ImGui::BeginDisabled(selected == nullptr || selected->spriteRenderer() == nullptr);
+            if (ImGui::Button("Use selected sprite")) { session->useSelectedSpriteForPlayer(); }
+            ImGui::EndDisabled();
+            if (spriteButton("Square##player", renderer->spriteSheetBinding(), squareCoordinates, !playerSprite)) {
+                session->setPlayerTile(0);
+            }
+            ImGui::SetItemTooltip("Use Square as the player sprite");
 
             ImGui::Separator();
             ui::sectionHeader(MARIO_ICON_CAMERA, "2D view");
@@ -592,6 +645,20 @@ struct EditorApp::Impl {
 
         const bool hovered = ImGui::IsItemHovered();
         const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+        const ImVec2 topLeft = ImGui::GetItemRectMin();
+        const ImVec2 mouse = ImGui::GetMousePos();
+        const ViewPointer pointer{(mouse.x - topLeft.x) / displaySize.x * 2.0F - 1.0F,
+                                  1.0F - (mouse.y - topLeft.y) / displaySize.y * 2.0F};
+        if (!session->is3D() && !session->editingLocked() && ImGui::BeginDragDropTarget()) {
+            if (const auto* payload = ImGui::AcceptDragDropPayload(SpriteDragPayload);
+                payload != nullptr && payload->IsDelivery() && payload->DataSize == static_cast<int>(sizeof(PaletteSprite))) {
+                PaletteSprite sprite;
+                std::memcpy(&sprite, payload->Data, sizeof(sprite));
+                beginSpritePlacement(sprite);
+                session->click(pointer, aspect);
+            }
+            ImGui::EndDragDropTarget();
+        }
         if (session->playing()) {
             ViewportInputState input;
             input.hovered = hovered;
@@ -604,10 +671,7 @@ struct EditorApp::Impl {
         }
 
         if (hovered) {
-            const ImVec2 topLeft = ImGui::GetItemRectMin();
-            const ImVec2 mouse = ImGui::GetMousePos();
-            hover = ViewPointer{(mouse.x - topLeft.x) / displaySize.x * 2.0F - 1.0F,
-                                1.0F - (mouse.y - topLeft.y) / displaySize.y * 2.0F};
+            hover = pointer;
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { session->click(*hover, aspect); }
             if (session->is3D()) {
                 const auto& io = ImGui::GetIO();
@@ -673,6 +737,7 @@ struct EditorApp::Impl {
     SDL_Window* window = nullptr;
     SDL_GPUDevice* device = nullptr;
     std::unique_ptr<GpuRenderer> renderer;
+    const SDL_GPUTextureSamplerBinding* lanternSeedBinding = nullptr;
     ui::LoadedFonts fonts;
     std::string imguiIniPath;
     std::optional<ViewPointer> hover;

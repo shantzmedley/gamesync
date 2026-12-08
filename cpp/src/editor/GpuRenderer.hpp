@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <vector>
 
 #include <SDL3/SDL.h>
@@ -39,6 +40,7 @@ public:
     // Stable pointers, usable as ImGui texture IDs with the SDL GPU backend.
     [[nodiscard]] const SDL_GPUTextureSamplerBinding* targetBinding() const noexcept;
     [[nodiscard]] const SDL_GPUTextureSamplerBinding* spriteSheetBinding() const noexcept;
+    [[nodiscard]] const SDL_GPUTextureSamplerBinding* spriteTextureBinding(const std::filesystem::path& file);
     [[nodiscard]] int spriteSheetWidth() const noexcept;
     [[nodiscard]] int spriteSheetHeight() const noexcept;
 
@@ -49,6 +51,14 @@ private:
         BatchKind kind = BatchKind::Sprites;
         std::uint32_t first = 0;
         std::uint32_t count = 0;
+        std::filesystem::path texturePath;
+    };
+
+    struct SpriteTexture {
+        SDL_GPUTexture* texture = nullptr;
+        SDL_GPUTextureSamplerBinding binding{};
+        int width = 0;
+        int height = 0;
     };
 
     void release() noexcept;
@@ -57,10 +67,13 @@ private:
     SDL_GPUGraphicsPipeline* createPipeline(SDL_GPUShader* vertex, SDL_GPUShader* fragment, bool spriteLayout,
                                             SDL_GPUPrimitiveType primitive, bool depthWrite) const;
     void loadSpriteSheet(const std::filesystem::path& file);
+    SDL_GPUTexture* loadTexture(const std::filesystem::path& file, int& width, int& height);
+    void ensureSpriteTexture(const std::filesystem::path& file);
     void ensureTarget();
     void ensureVertexCapacity(SDL_GPUBuffer*& buffer, SDL_GPUTransferBuffer*& transfer, std::uint32_t& capacity,
                               std::uint32_t required);
-    void extendBatch(BatchKind kind, std::uint32_t first, std::uint32_t count);
+    void extendBatch(BatchKind kind, std::uint32_t first, std::uint32_t count,
+                     const std::filesystem::path& texturePath = {});
 
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUShaderFormat shaderFormat_ = SDL_GPU_SHADERFORMAT_INVALID;
@@ -72,6 +85,8 @@ private:
     SDL_GPUSampler* nearestSampler_ = nullptr;
     SDL_GPUSampler* linearSampler_ = nullptr;
     SDL_GPUTexture* spriteSheet_ = nullptr;
+    std::filesystem::path spriteSheetPath_;
+    std::map<std::filesystem::path, SpriteTexture> additionalSpriteSheets_;
     SDL_GPUTexture* colorTarget_ = nullptr;
     SDL_GPUTexture* depthTarget_ = nullptr;
     SDL_GPUBuffer* spriteBuffer_ = nullptr;

@@ -70,6 +70,17 @@ core::Mat4 meshModel(const RenderMesh& mesh, const float inflate = 1.0F) {
     return core::composeTransform(mesh.position, mesh.rotation, mesh.scale * inflate);
 }
 
+std::array<Vec2, 4> spriteCoordinatesAt(const core::Sprite& sprite, const double seconds) {
+    if (!sprite.animation) { return sprite.textureCoordinates; }
+    const auto& animation = *sprite.animation;
+    const double elapsedFrames = std::floor(seconds * animation.framesPerSecond);
+    const double frame = animation.loop
+                             ? std::fmod(elapsedFrames, animation.frameCount)
+                             : std::min(elapsedFrames, static_cast<double>(animation.frameCount - 1));
+    return core::spriteCoordinatesForTile(static_cast<std::size_t>(frame), sprite.texture.pixelWidth,
+                                          sprite.texture.pixelHeight, animation.frameWidth, animation.frameHeight);
+}
+
 } // namespace
 
 float snapToGrid(const float value) { return snapToGrid(value, GridSize); }
@@ -106,6 +117,11 @@ EditorSession::EditorSession(std::unique_ptr<core::ILevelStore> store, std::uniq
     : store_(std::move(store)),
       play_(std::move(playSession)) {
     camera2D_.center = defaultCameraCenter2D();
+    lanternSeedSprite_.width = lanternSeedSprite_.height = 64.0F;
+    lanternSeedSprite_.texture = {"lantern_seed_idle", paths().assetsRoot() / "sprites" / "lantern_seed_idle.png",
+                                  3840, 64};
+    lanternSeedSprite_.textureCoordinates = core::spriteCoordinatesForTile(0, 3840, 64, 64, 64);
+    lanternSeedSprite_.animation = core::SpriteAnimation{64, 64, 60, 60.0F, true};
 }
 
 bool EditorSession::loadLevel() {
@@ -159,6 +175,7 @@ const core::World& EditorSession::world() const noexcept { return level_.activeS
 void EditorSession::clearSceneState() {
     selected_.reset();
     pendingTile_.reset();
+    pendingLanternSeed_ = false;
     pendingMesh_.reset();
     pendingModel_.reset();
 }
@@ -282,18 +299,33 @@ void EditorSession::beginPlacement(const std::size_t tileIndex) {
     pendingMesh_.reset();
     pendingModel_.reset();
     pendingTile_ = tileIndex;
+    pendingLanternSeed_ = false;
     status_ = "Tile " + std::to_string(tileIndex) + " selected; click the viewport to place";
 }
+
+void EditorSession::beginLanternSeedPlacement() {
+    if (editingLocked() || is3D()) { return; }
+    pendingMesh_.reset();
+    pendingModel_.reset();
+    pendingTile_.reset();
+    pendingLanternSeed_ = true;
+    status_ = "Lantern Seed selected; click the viewport to place";
+}
+
+const core::Sprite& EditorSession::lanternSeedSprite() const noexcept { return lanternSeedSprite_; }
+
+bool EditorSession::pendingLanternSeed() const noexcept { return pendingLanternSeed_; }
 
 std::optional<std::size_t> EditorSession::pendingTile() const noexcept { return pendingTile_; }
 
 GameObject* EditorSession::placeAt(const Vec2 worldPosition) {
-    if (!pendingTile_ || !levelLoaded_ || editingLocked() || is3D()) { return nullptr; }
-    auto& placed =
-        world().createSpriteObject(*pendingTile_, {snapToGrid(worldPosition.x, snapStep_), snapToGrid(worldPosition.y, snapStep_)},
-                                   store_->paths().spriteSheet());
+    if ((!pendingTile_ && !pendingLanternSeed_) || !levelLoaded_ || editingLocked() || is3D()) { return nullptr; }
+    const Vec2 snapped{snapToGrid(worldPosition.x, snapStep_), snapToGrid(worldPosition.y, snapStep_)};
+    auto& placed = pendingLanternSeed_ ? world().createSpriteObject(lanternSeedSprite_, snapped, "Lantern Seed")
+                                       : world().createSpriteObject(*pendingTile_, snapped, paths().spriteSheet());
     selected_ = placed.id;
     pendingTile_.reset();
+    pendingLanternSeed_ = false;
     status_ = "Placed object " + std::to_string(placed.id) + " on the " + std::to_string(static_cast<int>(snapStep_)) +
               "-unit grid";
     return &placed;
@@ -302,7 +334,7 @@ GameObject* EditorSession::placeAt(const Vec2 worldPosition) {
 void EditorSession::clickAt(const Vec2 worldPosition) {
     if (editingLocked()) {
         status_ = "Editing is locked while Play is running";
-    } else if (pendingTile_ && levelLoaded_) {
+    } else if ((pendingTile_ || pendingLanternSeed_) && levelLoaded_) {
         placeAt(worldPosition);
     } else {
         selectAt(worldPosition);
@@ -312,6 +344,7 @@ void EditorSession::clickAt(const Vec2 worldPosition) {
 void EditorSession::beginMeshPlacement(const core::MeshShape shape) {
     if (editingLocked() || !is3D() || shape == core::MeshShape::Custom) { return; }
     pendingTile_.reset();
+    pendingLanternSeed_ = false;
     pendingModel_.reset();
     pendingMesh_ = shape;
     status_ = std::string(shape == core::MeshShape::Cube ? "Cube" : "Plane") + " selected; click the ground to place";
@@ -320,6 +353,7 @@ void EditorSession::beginMeshPlacement(const core::MeshShape shape) {
 void EditorSession::beginCustomMeshPlacement(const std::filesystem::path& modelPath) {
     if (editingLocked() || !is3D() || modelPath.empty()) { return; }
     pendingTile_.reset();
+    pendingLanternSeed_ = false;
     pendingMesh_ = core::MeshShape::Custom;
     pendingModel_ = modelPath;
     status_ = "Model '" + modelPath.filename().string() + "' selected; click the ground to place";
@@ -382,8 +416,9 @@ void EditorSession::clickRay(const core::Ray& ray) {
 }
 
 void EditorSession::cancelPlacement() {
-    if (pendingTile_ || pendingMesh_ || pendingModel_) {
+    if (pendingTile_ || pendingLanternSeed_ || pendingMesh_ || pendingModel_) {
         pendingTile_.reset();
+        pendingLanternSeed_ = false;
         pendingMesh_.reset();
         pendingModel_.reset();
         status_ = "Placement cancelled";
@@ -511,6 +546,19 @@ void EditorSession::setPlayerTile(const std::size_t tileIndex) {
     status_ = "Player sprite set to tile " + std::to_string(tileIndex);
 }
 
+bool EditorSession::useSelectedSpriteForPlayer() {
+    if (editingLocked() || is3D()) { return false; }
+    const auto* object = selectedObject();
+    const auto* renderer = object ? object->spriteRenderer() : nullptr;
+    if (renderer == nullptr) {
+        status_ = "Select a sprite to use as the player";
+        return false;
+    }
+    world().setPlayerSprite(renderer->sprite);
+    status_ = "Player sprite set to " + object->name;
+    return true;
+}
+
 bool EditorSession::playAvailable() const noexcept { return play_.available(); }
 
 bool EditorSession::playing() const noexcept { return play_.running(); }
@@ -521,6 +569,7 @@ bool EditorSession::playReplicatesScenes() const noexcept { return play_.replica
 
 void EditorSession::onPlayStarted(std::string message) {
     pendingTile_.reset();
+    pendingLanternSeed_ = false;
     pendingMesh_.reset();
     pendingModel_.reset();
     overlappingScripts_.clear();
@@ -723,7 +772,8 @@ std::vector<RenderSprite> EditorSession::renderSprites(const std::optional<Vec2>
         sprite.id = object.id;
         sprite.position = object.transform.position.xy();
         sprite.size = object.transform.scale.xy();
-        sprite.textureCoordinates = renderer->sprite.textureCoordinates;
+        sprite.textureCoordinates = spriteCoordinatesAt(renderer->sprite, running ? playElapsed_ : 0.0);
+        sprite.texturePath = renderer->sprite.texture.resolvedPath;
         sprite.tint = renderer->tint;
         sprite.zIndex = object.zIndex;
         sprite.selected = selected_ && *selected_ == object.id;
@@ -752,10 +802,15 @@ std::vector<RenderSprite> EditorSession::renderSprites(const std::optional<Vec2>
         return left.id < right.id;
     });
 
-    if (pendingTile_ && hoverWorld) {
+    if ((pendingTile_ || pendingLanternSeed_) && hoverWorld) {
         RenderSprite preview;
         preview.position = {snapToGrid(hoverWorld->x, snapStep_), snapToGrid(hoverWorld->y, snapStep_)};
-        preview.textureCoordinates = core::spriteCoordinatesForTile(*pendingTile_);
+        if (pendingLanternSeed_) {
+            preview.textureCoordinates = lanternSeedSprite_.textureCoordinates;
+            preview.texturePath = lanternSeedSprite_.texture.resolvedPath;
+        } else {
+            preview.textureCoordinates = core::spriteCoordinatesForTile(*pendingTile_);
+        }
         preview.tint.a = 0.55F;
         preview.preview = true;
         sprites.push_back(preview);
@@ -808,7 +863,9 @@ std::vector<RenderPlayer> EditorSession::renderPlayers() const {
     std::vector<RenderPlayer> players;
     if (!play_.running()) { return players; }
     const auto sceneId = static_cast<std::uint32_t>(level_.activeSceneId());
-    const auto coordinates = core::spriteCoordinatesForTile(world().playerTile());
+    const auto& sprite = world().playerSprite();
+    const auto coordinates = sprite ? spriteCoordinatesAt(*sprite, playElapsed_)
+                                    : core::spriteCoordinatesForTile(world().playerTile());
     for (const auto& proxy : play_.runtimePlayers()) {
         if (!proxy.local && proxy.sceneId != 0 && proxy.sceneId != sceneId) { continue; }
         RenderPlayer player;
@@ -817,6 +874,7 @@ std::vector<RenderPlayer> EditorSession::renderPlayers() const {
         player.size = proxy.size;
         player.local = proxy.local;
         player.textureCoordinates = coordinates;
+        if (sprite) { player.texturePath = sprite->texture.resolvedPath; }
         player.color = {static_cast<float>(proxy.red) / 255.0F, static_cast<float>(proxy.green) / 255.0F,
                         static_cast<float>(proxy.blue) / 255.0F, 1.0F};
         if (!proxy.local) { player.tint = player.color; }
@@ -860,7 +918,8 @@ void EditorSession::render2D(render::IRenderer& renderer, const float aspect,
     const bool running = play_.running();
     const auto hoverWorld = hover ? std::optional<Vec2>{pointerToWorld2D(*hover, camera2D_, aspect)} : std::nullopt;
     for (const auto& sprite : renderSprites(hoverWorld)) {
-        renderer.drawSprite({Vec3{sprite.position}, sprite.size, sprite.textureCoordinates, sprite.tint});
+        renderer.drawSprite(
+            {Vec3{sprite.position}, sprite.size, sprite.textureCoordinates, sprite.tint, sprite.texturePath});
         if (sprite.selected) {
             drawRectangle(renderer, sprite.position, sprite.size, SelectionColor);
         } else if (sprite.hasMovement && !running) {
@@ -870,7 +929,8 @@ void EditorSession::render2D(render::IRenderer& renderer, const float aspect,
 
     for (const auto& player : renderPlayers()) {
         const Vec2 playerSize{player.size, player.size};
-        renderer.drawSprite({Vec3{player.position.xy()}, playerSize, player.textureCoordinates, player.tint});
+        renderer.drawSprite(
+            {Vec3{player.position.xy()}, playerSize, player.textureCoordinates, player.tint, player.texturePath});
         if (player.local) { drawRectangle(renderer, player.position.xy(), playerSize, LocalPlayerColor); }
     }
     renderer.endScene();
