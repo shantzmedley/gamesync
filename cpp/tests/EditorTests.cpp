@@ -359,6 +359,52 @@ void testPlayLifecycleAndEditingLock() {
     REQUIRE(session->handleEscape());
 }
 
+void testGamepadMovement() {
+    Fixture fixture;
+    auto session = fixture.makeSession();
+    REQUIRE(session->startLocalPlay());
+
+    const auto step = [&](const ViewportInputState& input) {
+        session->submitInput(input);
+        session->update(1.0F / 60.0F);
+        const auto players = session->renderPlayers();
+        REQUIRE(players.size() == 1);
+        return players.empty() ? core::Vec2{} : players.front().position.xy();
+    };
+
+    ViewportInputState input;
+    input.focused = true;
+    input.leftStick = {0.15F, 0.15F};
+    const auto start = step({});
+    const auto centered = step(input);
+    REQUIRE(near(centered.x, start.x) && near(centered.y, start.y));
+
+    input.leftStick = {0.5F, 0.0F};
+    const auto partial = step(input);
+    input.leftStick = {1.0F, 0.0F};
+    const auto full = step(input);
+    REQUIRE(partial.x > centered.x);
+    REQUIRE(full.x - partial.x > partial.x - centered.x);
+    REQUIRE(near(full.y, centered.y));
+
+    input.leftStick = {1.0F, 1.0F};
+    const auto diagonal = step(input);
+    REQUIRE(diagonal.x > full.x && diagonal.y > full.y);
+    REQUIRE(near(std::hypot(diagonal.x - full.x, diagonal.y - full.y), full.x - partial.x));
+
+    input.moveLeft = true;
+    const auto digital = step(input);
+    REQUIRE(digital.x < diagonal.x && near(digital.y, diagonal.y));
+
+    input.focused = false;
+    const auto unfocused = step(input);
+    REQUIRE(near(unfocused.x, digital.x) && near(unfocused.y, digital.y));
+    input = {};
+    input.focused = true;
+    const auto released = step(input);
+    REQUIRE(near(released.x, digital.x) && near(released.y, digital.y));
+}
+
 void testHostAndJoinThroughFakeNetwork() {
     Fixture fixture;
     auto host = fixture.makeSession();
@@ -848,6 +894,7 @@ int main() {
     testSnapToGrid();
     test2DCamera();
     testPlayLifecycleAndEditingLock();
+    testGamepadMovement();
     testHostAndJoinThroughFakeNetwork();
     testStartFailures();
     testViewport();

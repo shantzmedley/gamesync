@@ -41,6 +41,12 @@ constexpr char SpriteDragPayload[] = "MARIO_PALETTE_SPRITE";
     throw std::runtime_error(operation + ": " + SDL_GetError());
 }
 
+float gamepadAxis(SDL_Gamepad* gamepad, const SDL_GamepadAxis axis) {
+    const auto value = SDL_GetGamepadAxis(gamepad, axis);
+    return static_cast<float>(value) /
+           static_cast<float>(value < 0 ? -SDL_JOYSTICK_AXIS_MIN : SDL_JOYSTICK_AXIS_MAX);
+}
+
 ImTextureID textureId(const SDL_GPUTextureSamplerBinding* binding) {
     return static_cast<ImTextureID>(reinterpret_cast<std::intptr_t>(binding));
 }
@@ -105,6 +111,11 @@ struct EditorApp::Impl {
     void initialize() {
         if (!SDL_Init(SDL_INIT_VIDEO)) { sdlFailure("SDL_Init failed"); }
         sdlInitialized = true;
+        if (SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
+            refreshGamepad();
+        } else {
+            std::cerr << "Gamepad initialization failed: " << SDL_GetError() << '\n';
+        }
 
         window = SDL_CreateWindow(runOptions.windowTitle.c_str(), 1600, 900,
                                   SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
@@ -161,6 +172,25 @@ struct EditorApp::Impl {
         }
     }
 
+    void refreshGamepad() {
+        if (gamepad && SDL_GamepadConnected(gamepad.get())) { return; }
+        gamepad.reset();
+        const std::unique_ptr<SDL_JoystickID, decltype(&SDL_free)> ids{SDL_GetGamepads(nullptr), SDL_free};
+        if (!ids) {
+            std::cerr << "Unable to list gamepads: " << SDL_GetError() << '\n';
+            return;
+        }
+        for (auto id = ids.get(); *id != 0; ++id) {
+            gamepad.reset(SDL_OpenGamepad(*id));
+            if (gamepad) {
+                const char* name = SDL_GetGamepadName(gamepad.get());
+                SDL_Log("Using gamepad: %s", name != nullptr ? name : "Unknown");
+                return;
+            }
+            std::cerr << "Unable to open gamepad " << *id << ": " << SDL_GetError() << '\n';
+        }
+    }
+
     void loop() {
         bool done = false;
         int renderedFrames = 0;
@@ -175,6 +205,9 @@ struct EditorApp::Impl {
             while (SDL_PollEvent(&event)) {
                 ImGui_ImplSDL3_ProcessEvent(&event);
                 if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) { done = true; }
+                if (event.type == SDL_EVENT_GAMEPAD_ADDED || event.type == SDL_EVENT_GAMEPAD_REMOVED) {
+                    refreshGamepad();
+                }
             }
 
             session->update(deltaSeconds);
@@ -667,6 +700,15 @@ struct EditorApp::Impl {
             input.moveLeft = ImGui::IsKeyDown(ImGuiKey_A) || ImGui::IsKeyDown(ImGuiKey_LeftArrow);
             input.moveUp = ImGui::IsKeyDown(ImGuiKey_W) || ImGui::IsKeyDown(ImGuiKey_UpArrow);
             input.moveDown = ImGui::IsKeyDown(ImGuiKey_S) || ImGui::IsKeyDown(ImGuiKey_DownArrow);
+            if (gamepad && (hovered || focused) && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0 &&
+                SDL_GamepadConnected(gamepad.get())) {
+                input.leftStick = {gamepadAxis(gamepad.get(), SDL_GAMEPAD_AXIS_LEFTX),
+                                   -gamepadAxis(gamepad.get(), SDL_GAMEPAD_AXIS_LEFTY)};
+                input.moveRight = input.moveRight || SDL_GetGamepadButton(gamepad.get(), SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+                input.moveLeft = input.moveLeft || SDL_GetGamepadButton(gamepad.get(), SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+                input.moveUp = input.moveUp || SDL_GetGamepadButton(gamepad.get(), SDL_GAMEPAD_BUTTON_DPAD_UP);
+                input.moveDown = input.moveDown || SDL_GetGamepadButton(gamepad.get(), SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+            }
             session->submitInput(input);
         }
 
@@ -727,6 +769,7 @@ struct EditorApp::Impl {
             window = nullptr;
         }
         if (sdlInitialized) {
+            gamepad.reset();
             SDL_Quit();
             sdlInitialized = false;
         }
@@ -734,6 +777,7 @@ struct EditorApp::Impl {
 
     std::unique_ptr<EditorSession> session;
     EditorRunOptions runOptions;
+    std::unique_ptr<SDL_Gamepad, decltype(&SDL_CloseGamepad)> gamepad{nullptr, SDL_CloseGamepad};
     SDL_Window* window = nullptr;
     SDL_GPUDevice* device = nullptr;
     std::unique_ptr<GpuRenderer> renderer;

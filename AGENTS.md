@@ -53,6 +53,7 @@ Game-specific behaviors live one-per-file in `cpp/src/gamescripts/` and self-reg
 
 ## Play Mode & Networking Notes
 
+- SDL gamepad discovery and polling live in `EditorApp`; `normalizedViewportInput` handles the stick deadzone, speed scaling, and keyboard/D-pad priority without depending on SDL.
 - Runtime players live only in `INetworkPlaySession` snapshots and are never inserted into `core::World` or saved to `level.txt`.
 - Switching between 2D scenes (`EditorSession::switchScene` -> `bindPlayScene` -> `play_.setLocalScene`) preserves the player's `(x, y)` coordinates in both `SyncVibeNetworkPlaySession` and `FakeNetworkPlaySession`, and replicates each player's `scene_id` through `SyncVibe::Runtime` so players in different scenes are hidden from each other.
 - `EditorSession` is completely independent of SDL/ImGui/GPU/filesystem so all editor logic, scene transitions, and scripts can be unit-tested deterministically in `mario_editor_tests`.

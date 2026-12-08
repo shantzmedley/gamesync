@@ -164,7 +164,7 @@ void testCheckedInLevelScenePortals(const ProjectPaths& paths) {
     mario::editor::EditorSession session{std::make_unique<mario::core::FileLevelStore>(paths),
                                          mario::editor::createDefaultNetworkPlaySession()};
     require(session.loadLevel(), "Failed to load checked-in level: " + session.status());
-    require(session.activeScene().id == 1, "Checked-in level should start on Main (id 1)");
+    require(session.switchScene(1), "Failed to select Main before testing scene portals");
     require(session.startLocalPlay(), "Failed to start local SyncVibe play: " + session.status());
 
     const auto localPos = [&]() -> std::optional<mario::core::Vec2> {
@@ -191,10 +191,10 @@ void testCheckedInLevelScenePortals(const ProjectPaths& paths) {
             lastPos = pos;
             ViewportInputState input;
             input.focused = true;
-            if (pos.x + 8.0F < target.x) { input.moveRight = true; }
-            if (pos.x - 8.0F > target.x) { input.moveLeft = true; }
-            if (pos.y + 8.0F < target.y) { input.moveUp = true; }
-            if (pos.y - 8.0F > target.y) { input.moveDown = true; }
+            if (pos.x + 8.0F < target.x) { input.leftStick.x = 0.75F; }
+            if (pos.x - 8.0F > target.x) { input.leftStick.x = -0.75F; }
+            if (pos.y + 8.0F < target.y) { input.leftStick.y = 0.75F; }
+            if (pos.y - 8.0F > target.y) { input.leftStick.y = -0.75F; }
             session.submitInput(input);
             session.update(1.0F / 60.0F);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -230,7 +230,8 @@ void testHostClientSceneVisibility(const ProjectPaths& paths) {
     require(host.loadLevel(), "Host failed to load level");
     require(client.loadLevel(), "Client failed to load level");
     require(host.playReplicatesScenes(), "SyncVibe session must report scene replication");
-    require(host.activeScene().id == 1 && client.activeScene().id == 1, "Both peers should start on Main");
+    require(host.switchScene(1), "Host failed to select Main");
+    require(client.switchScene(1), "Client failed to select Main");
 
     require(host.startHost(0), "Host failed to start: " + host.status());
     const auto port = host.playState().port;

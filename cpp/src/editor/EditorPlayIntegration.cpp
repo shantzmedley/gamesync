@@ -1,5 +1,6 @@
 #include "mario/editor/EditorPlayIntegration.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -9,14 +10,22 @@ PlayInput normalizedViewportInput(const ViewportInputState& input, const bool pl
     PlayInput direction;
     if (!playing || (!input.hovered && !input.focused)) { return direction; }
 
-    direction.x = (input.moveRight ? 1.0F : 0.0F) - (input.moveLeft ? 1.0F : 0.0F);
-    direction.y = (input.moveUp ? 1.0F : 0.0F) - (input.moveDown ? 1.0F : 0.0F);
-    const float length = std::hypot(direction.x, direction.y);
-    if (length > 1.0F) {
-        direction.x /= length;
-        direction.y /= length;
+    if (input.moveRight || input.moveLeft || input.moveUp || input.moveDown) {
+        direction.x = (input.moveRight ? 1.0F : 0.0F) - (input.moveLeft ? 1.0F : 0.0F);
+        direction.y = (input.moveUp ? 1.0F : 0.0F) - (input.moveDown ? 1.0F : 0.0F);
+        const float length = std::hypot(direction.x, direction.y);
+        if (length > 1.0F) {
+            direction.x /= length;
+            direction.y /= length;
+        }
+        return direction;
     }
-    return direction;
+
+    constexpr float StickDeadzone = 0.25F;
+    const float stickLength = std::hypot(input.leftStick.x, input.leftStick.y);
+    if (!std::isfinite(stickLength) || stickLength <= StickDeadzone) { return {}; }
+    const float speed = (std::min(stickLength, 1.0F) - StickDeadzone) / (1.0F - StickDeadzone);
+    return {input.leftStick.x / stickLength * speed, input.leftStick.y / stickLength * speed};
 }
 
 EditorPlayIntegration::EditorPlayIntegration(std::unique_ptr<INetworkPlaySession> session)

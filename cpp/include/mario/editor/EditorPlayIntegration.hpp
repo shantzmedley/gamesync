@@ -18,6 +18,7 @@ struct ViewportInputState {
     bool moveRight = false;
     bool moveUp = false;
     bool moveDown = false;
+    core::Vec2 leftStick{}; // Normalized axes, positive X right and positive Y up.
 };
 
 struct RuntimePlayerProxy {

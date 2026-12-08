@@ -1,5 +1,5 @@
 {
-  "activeScene": 1,
+  "activeScene": 7,
   "scenes": [
     {
       "camera": {
@@ -71,6 +71,85 @@
           "transform": {
             "position": {
               "x": 0.0,
+              "y": 384.0,
+              "z": 0.0
+            },
+            "rotation": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "scale": {
+              "x": 32.0,
+              "y": 32.0,
+              "z": 32.0
+            }
+          },
+          "zIndex": 0
+        },
+        {
+          "UniqueId": 5,
+          "components": [
+            {
+              "properties": {
+                "UniqueId": 6,
+                "color": {
+                  "w": 1.0,
+                  "x": 1.0,
+                  "y": 1.0,
+                  "z": 1.0
+                },
+                "sprite": {
+                  "animation": {
+                    "frameCount": 60,
+                    "frameHeight": 64,
+                    "frameWidth": 64,
+                    "framesPerSecond": 60.0,
+                    "loop": true
+                  },
+                  "height": 64.0,
+                  "texture": {
+                    "assetId": "lantern_seed_idle",
+                    "filepath": "assets/sprites/lantern_seed_idle.png",
+                    "height": 64,
+                    "width": 3840
+                  },
+                  "textureCoords": [
+                    {
+                      "x": 0.01666666753590107,
+                      "y": 1.0
+                    },
+                    {
+                      "x": 0.01666666753590107,
+                      "y": 0.0
+                    },
+                    {
+                      "x": 0.0,
+                      "y": 0.0
+                    },
+                    {
+                      "x": 0.0,
+                      "y": 1.0
+                    }
+                  ],
+                  "width": 64.0
+                }
+              },
+              "type": "tsea.components.SpriteRenderer"
+            },
+            {
+              "properties": {
+                "UniqueId": 7,
+                "radius": 64.0,
+                "speed": 90.0
+              },
+              "type": "mario.components.CircularMovement"
+            }
+          ],
+          "name": "Lantern Seed",
+          "transform": {
+            "position": {
+              "x": 128.0,
               "y": 384.0,
               "z": 0.0
             },

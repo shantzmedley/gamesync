@@ -143,8 +143,11 @@ client. The toolbar shows endpoint, connection/assignment state, authoritative
 tick, status, and the latest error. `Stop` shuts down the client before the
 server. While the Game Viewport is focused or hovered during Play:
 
-- WASD and arrow keys submit normalized movement.
-- Releasing movement keys submits zero input.
+- Move with WASD, the arrow keys, or the left stick or D-pad on a USB PS5
+  DualSense (or another SDL-recognized gamepad). Controllers can be plugged in
+  while the editor is running. The stick controls speed; keyboard and D-pad
+  directions take priority.
+- Releasing the controls stops movement.
 - Placement and selection are locked.
 - Escape stops Play; pressing Escape again while stopped exits the editor.
 
