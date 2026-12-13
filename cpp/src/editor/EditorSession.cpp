@@ -39,6 +39,10 @@ constexpr float MinZoom = 0.25F;
 constexpr float MaxZoom = 8.0F;
 // Hide the grid when a cell would be smaller than this on a 720p-tall view.
 constexpr float MinGridPixels = 6.0F;
+constexpr auto MaskWardenAssetId = "mask_warden_idle_down";
+constexpr int MaskWardenFrameSize = 128;
+constexpr int MaskWardenFrameCount = 18;
+constexpr int MaskWardenSheetWidth = MaskWardenFrameSize * MaskWardenFrameCount;
 
 void drawRectangle(render::IRenderer& renderer, const Vec2 position, const Vec2 size, const Color color) {
     const Vec3 a{position.x, position.y, 0.0F};
@@ -122,6 +126,13 @@ EditorSession::EditorSession(std::unique_ptr<core::ILevelStore> store, std::uniq
                                   3840, 64};
     lanternSeedSprite_.textureCoordinates = core::spriteCoordinatesForTile(0, 3840, 64, 64, 64);
     lanternSeedSprite_.animation = core::SpriteAnimation{64, 64, 60, 60.0F, true};
+    maskWardenSprite_.width = maskWardenSprite_.height = static_cast<float>(MaskWardenFrameSize);
+    maskWardenSprite_.texture = {MaskWardenAssetId, paths().assetsRoot() / "sprites" / "mask_warden_idle_down.png",
+                                 MaskWardenSheetWidth, MaskWardenFrameSize};
+    maskWardenSprite_.textureCoordinates = core::spriteCoordinatesForTile(0, MaskWardenSheetWidth, MaskWardenFrameSize,
+                                                                          MaskWardenFrameSize, MaskWardenFrameSize);
+    maskWardenSprite_.animation =
+        core::SpriteAnimation{MaskWardenFrameSize, MaskWardenFrameSize, MaskWardenFrameCount, 6.0F, true};
 }
 
 bool EditorSession::loadLevel() {
@@ -175,7 +186,7 @@ const core::World& EditorSession::world() const noexcept { return level_.activeS
 void EditorSession::clearSceneState() {
     selected_.reset();
     pendingTile_.reset();
-    pendingLanternSeed_ = false;
+    pendingSprite_.reset();
     pendingMesh_.reset();
     pendingModel_.reset();
 }
@@ -217,6 +228,7 @@ bool EditorSession::switchScene(const StableId id) {
     clearSceneState();
     bindPlayScene();
     if (play_.running()) {
+        if (!is3D() && !playPlayerAppearanceInitialized_) { capturePlayerAppearance(); }
         seedOverlappingScripts();
     } else {
         overlappingScripts_.clear();
@@ -299,7 +311,7 @@ void EditorSession::beginPlacement(const std::size_t tileIndex) {
     pendingMesh_.reset();
     pendingModel_.reset();
     pendingTile_ = tileIndex;
-    pendingLanternSeed_ = false;
+    pendingSprite_.reset();
     status_ = "Tile " + std::to_string(tileIndex) + " selected; click the viewport to place";
 }
 
@@ -308,24 +320,42 @@ void EditorSession::beginLanternSeedPlacement() {
     pendingMesh_.reset();
     pendingModel_.reset();
     pendingTile_.reset();
-    pendingLanternSeed_ = true;
+    pendingSprite_ = SpriteAsset::LanternSeed;
     status_ = "Lantern Seed selected; click the viewport to place";
+}
+
+void EditorSession::beginMaskWardenPlacement() {
+    if (editingLocked() || is3D()) { return; }
+    pendingMesh_.reset();
+    pendingModel_.reset();
+    pendingTile_.reset();
+    pendingSprite_ = SpriteAsset::MaskWarden;
+    status_ = "Mask Warden selected; click the viewport to place";
 }
 
 const core::Sprite& EditorSession::lanternSeedSprite() const noexcept { return lanternSeedSprite_; }
 
-bool EditorSession::pendingLanternSeed() const noexcept { return pendingLanternSeed_; }
+const core::Sprite& EditorSession::maskWardenSprite() const noexcept { return maskWardenSprite_; }
+
+bool EditorSession::pendingLanternSeed() const noexcept { return pendingSprite_ == SpriteAsset::LanternSeed; }
+
+bool EditorSession::pendingMaskWarden() const noexcept { return pendingSprite_ == SpriteAsset::MaskWarden; }
 
 std::optional<std::size_t> EditorSession::pendingTile() const noexcept { return pendingTile_; }
 
 GameObject* EditorSession::placeAt(const Vec2 worldPosition) {
-    if ((!pendingTile_ && !pendingLanternSeed_) || !levelLoaded_ || editingLocked() || is3D()) { return nullptr; }
+    if ((!pendingTile_ && !pendingSprite_) || !levelLoaded_ || editingLocked() || is3D()) { return nullptr; }
     const Vec2 snapped{snapToGrid(worldPosition.x, snapStep_), snapToGrid(worldPosition.y, snapStep_)};
-    auto& placed = pendingLanternSeed_ ? world().createSpriteObject(lanternSeedSprite_, snapped, "Lantern Seed")
-                                       : world().createSpriteObject(*pendingTile_, snapped, paths().spriteSheet());
+    auto& placed = [&]() -> GameObject& {
+        if (!pendingSprite_) { return world().createSpriteObject(*pendingTile_, snapped, paths().spriteSheet()); }
+        if (*pendingSprite_ == SpriteAsset::LanternSeed) {
+            return world().createSpriteObject(lanternSeedSprite_, snapped, "Lantern Seed");
+        }
+        return world().createSpriteObject(maskWardenSprite_, snapped, "Mask Warden");
+    }();
     selected_ = placed.id;
     pendingTile_.reset();
-    pendingLanternSeed_ = false;
+    pendingSprite_.reset();
     status_ = "Placed object " + std::to_string(placed.id) + " on the " + std::to_string(static_cast<int>(snapStep_)) +
               "-unit grid";
     return &placed;
@@ -334,7 +364,7 @@ GameObject* EditorSession::placeAt(const Vec2 worldPosition) {
 void EditorSession::clickAt(const Vec2 worldPosition) {
     if (editingLocked()) {
         status_ = "Editing is locked while Play is running";
-    } else if ((pendingTile_ || pendingLanternSeed_) && levelLoaded_) {
+    } else if ((pendingTile_ || pendingSprite_) && levelLoaded_) {
         placeAt(worldPosition);
     } else {
         selectAt(worldPosition);
@@ -344,7 +374,7 @@ void EditorSession::clickAt(const Vec2 worldPosition) {
 void EditorSession::beginMeshPlacement(const core::MeshShape shape) {
     if (editingLocked() || !is3D() || shape == core::MeshShape::Custom) { return; }
     pendingTile_.reset();
-    pendingLanternSeed_ = false;
+    pendingSprite_.reset();
     pendingModel_.reset();
     pendingMesh_ = shape;
     status_ = std::string(shape == core::MeshShape::Cube ? "Cube" : "Plane") + " selected; click the ground to place";
@@ -353,7 +383,7 @@ void EditorSession::beginMeshPlacement(const core::MeshShape shape) {
 void EditorSession::beginCustomMeshPlacement(const std::filesystem::path& modelPath) {
     if (editingLocked() || !is3D() || modelPath.empty()) { return; }
     pendingTile_.reset();
-    pendingLanternSeed_ = false;
+    pendingSprite_.reset();
     pendingMesh_ = core::MeshShape::Custom;
     pendingModel_ = modelPath;
     status_ = "Model '" + modelPath.filename().string() + "' selected; click the ground to place";
@@ -416,9 +446,9 @@ void EditorSession::clickRay(const core::Ray& ray) {
 }
 
 void EditorSession::cancelPlacement() {
-    if (pendingTile_ || pendingLanternSeed_ || pendingMesh_ || pendingModel_) {
+    if (pendingTile_ || pendingSprite_ || pendingMesh_ || pendingModel_) {
         pendingTile_.reset();
-        pendingLanternSeed_ = false;
+        pendingSprite_.reset();
         pendingMesh_.reset();
         pendingModel_.reset();
         status_ = "Placement cancelled";
@@ -559,6 +589,12 @@ bool EditorSession::useSelectedSpriteForPlayer() {
     return true;
 }
 
+void EditorSession::useMaskWardenForPlayer() {
+    if (editingLocked() || is3D()) { return; }
+    world().setPlayerSprite(maskWardenSprite_);
+    status_ = "Player sprite set to Mask Warden";
+}
+
 bool EditorSession::playAvailable() const noexcept { return play_.available(); }
 
 bool EditorSession::playing() const noexcept { return play_.running(); }
@@ -569,12 +605,24 @@ bool EditorSession::playReplicatesScenes() const noexcept { return play_.replica
 
 void EditorSession::onPlayStarted(std::string message) {
     pendingTile_.reset();
-    pendingLanternSeed_ = false;
+    pendingSprite_.reset();
     pendingMesh_.reset();
     pendingModel_.reset();
     overlappingScripts_.clear();
     playElapsed_ = 0.0;
+    playerAnimationStarted_ = 0.0;
+    playerFacing_ = PlayerFacing::Down;
+    playerMoving_ = false;
+    playPlayerSprite_.reset();
+    playPlayerAppearanceInitialized_ = false;
+    if (!is3D()) { capturePlayerAppearance(); }
     status_ = std::move(message);
+}
+
+void EditorSession::capturePlayerAppearance() {
+    playPlayerSprite_ = world().playerSprite();
+    playPlayerTile_ = world().playerTile();
+    playPlayerAppearanceInitialized_ = true;
 }
 
 void EditorSession::reportStartFailure(const std::string& error, const char* fallback) {
@@ -621,6 +669,8 @@ bool EditorSession::startJoin(const std::string& host, const std::uint16_t port)
 void EditorSession::stopPlay() {
     play_.stop();
     overlappingScripts_.clear();
+    playPlayerSprite_.reset();
+    playPlayerAppearanceInitialized_ = false;
     status_ = play_.status();
 }
 
@@ -737,6 +787,18 @@ void EditorSession::processScriptTriggers() {
 void EditorSession::submitInput(const ViewportInputState& input) {
     if (!play_.running()) { return; }
     auto direction = normalizedViewportInput(input, true);
+    const bool moving = direction.x != 0.0F || direction.y != 0.0F;
+    auto facing = playerFacing_;
+    if (moving) {
+        facing = std::abs(direction.x) > std::abs(direction.y)
+                     ? (direction.x > 0.0F ? PlayerFacing::Right : PlayerFacing::Left)
+                     : (direction.y > 0.0F ? PlayerFacing::Up : PlayerFacing::Down);
+    }
+    if (moving != playerMoving_ || facing != playerFacing_) {
+        playerAnimationStarted_ = playElapsed_;
+        playerMoving_ = moving;
+        playerFacing_ = facing;
+    }
     if (is3D()) {
         // Make movement relative to where the camera is looking.
         const float yaw = activeScene().camera.yawDegrees * DegreesToRadians;
@@ -802,12 +864,13 @@ std::vector<RenderSprite> EditorSession::renderSprites(const std::optional<Vec2>
         return left.id < right.id;
     });
 
-    if ((pendingTile_ || pendingLanternSeed_) && hoverWorld) {
+    if ((pendingTile_ || pendingSprite_) && hoverWorld) {
         RenderSprite preview;
         preview.position = {snapToGrid(hoverWorld->x, snapStep_), snapToGrid(hoverWorld->y, snapStep_)};
-        if (pendingLanternSeed_) {
-            preview.textureCoordinates = lanternSeedSprite_.textureCoordinates;
-            preview.texturePath = lanternSeedSprite_.texture.resolvedPath;
+        if (pendingSprite_) {
+            const auto& sprite = *pendingSprite_ == SpriteAsset::LanternSeed ? lanternSeedSprite_ : maskWardenSprite_;
+            preview.textureCoordinates = sprite.textureCoordinates;
+            preview.texturePath = sprite.texture.resolvedPath;
         } else {
             preview.textureCoordinates = core::spriteCoordinatesForTile(*pendingTile_);
         }
@@ -863,11 +926,13 @@ std::vector<RenderPlayer> EditorSession::renderPlayers() const {
     std::vector<RenderPlayer> players;
     if (!play_.running()) { return players; }
     const auto sceneId = static_cast<std::uint32_t>(level_.activeSceneId());
-    const auto& sprite = world().playerSprite();
-    const auto coordinates = sprite ? spriteCoordinatesAt(*sprite, playElapsed_)
-                                    : core::spriteCoordinatesForTile(world().playerTile());
     for (const auto& proxy : play_.runtimePlayers()) {
         if (!proxy.local && proxy.sceneId != 0 && proxy.sceneId != sceneId) { continue; }
+        const bool usePlayAppearance = proxy.local && playPlayerAppearanceInitialized_;
+        const auto& sprite = usePlayAppearance ? playPlayerSprite_ : world().playerSprite();
+        const auto coordinates =
+            sprite ? spriteCoordinatesAt(*sprite, playElapsed_)
+                   : core::spriteCoordinatesForTile(usePlayAppearance ? playPlayerTile_ : world().playerTile());
         RenderPlayer player;
         player.id = proxy.id;
         player.position = {proxy.x, proxy.y, proxy.z};
@@ -875,6 +940,13 @@ std::vector<RenderPlayer> EditorSession::renderPlayers() const {
         player.local = proxy.local;
         player.textureCoordinates = coordinates;
         if (sprite) { player.texturePath = sprite->texture.resolvedPath; }
+        if (proxy.local && !is3D() && sprite && sprite->texture.assetId == MaskWardenAssetId) {
+            constexpr std::array<const char*, 4> names{"down", "up", "left", "right"};
+            const auto filename = std::string{"mask_warden_"} + (playerMoving_ ? "move_" : "idle_") +
+                                  names[static_cast<std::size_t>(playerFacing_)] + ".png";
+            player.texturePath = sprite->texture.resolvedPath.parent_path() / filename;
+            player.textureCoordinates = spriteCoordinatesAt(*sprite, playElapsed_ - playerAnimationStarted_);
+        }
         player.color = {static_cast<float>(proxy.red) / 255.0F, static_cast<float>(proxy.green) / 255.0F,
                         static_cast<float>(proxy.blue) / 255.0F, 1.0F};
         if (!proxy.local) { player.tint = player.color; }

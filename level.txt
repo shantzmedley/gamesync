@@ -1,5 +1,5 @@
 {
-  "activeScene": 7,
+  "activeScene": 1,
   "scenes": [
     {
       "camera": {
@@ -206,136 +206,6 @@
     },
     {
       "camera": {
-        "distance": 393.66046142578125,
-        "pitch": 17.799970626831055,
-        "target": {
-          "x": 0.0,
-          "y": 0.0,
-          "z": 0.0
-        },
-        "yaw": 264.3999938964844
-      },
-      "id": 6,
-      "kind": "3d",
-      "name": "Scene 2",
-      "objects": [
-        {
-          "UniqueId": 1,
-          "components": [
-            {
-              "properties": {
-                "UniqueId": 1,
-                "color": {
-                  "w": 1.0,
-                  "x": 1.0,
-                  "y": 1.0,
-                  "z": 1.0
-                },
-                "model": "assets/models/snowman.obj",
-                "shape": "custom"
-              },
-              "type": "mario.components.MeshRenderer"
-            }
-          ],
-          "name": "snowman",
-          "transform": {
-            "position": {
-              "x": 16.0,
-              "y": 64.0,
-              "z": 16.0
-            },
-            "rotation": {
-              "x": 0.0,
-              "y": 0.0,
-              "z": 0.0
-            },
-            "scale": {
-              "x": 128.0,
-              "y": 128.0,
-              "z": 128.0
-            }
-          },
-          "zIndex": 0
-        },
-        {
-          "UniqueId": 2,
-          "components": [
-            {
-              "properties": {
-                "UniqueId": 2,
-                "color": {
-                  "w": 1.0,
-                  "x": 0.8500000238418579,
-                  "y": 0.44999998807907104,
-                  "z": 0.25
-                },
-                "shape": "cube"
-              },
-              "type": "mario.components.MeshRenderer"
-            }
-          ],
-          "name": "Cube",
-          "transform": {
-            "position": {
-              "x": 112.0,
-              "y": 16.0,
-              "z": 16.0
-            },
-            "rotation": {
-              "x": 0.0,
-              "y": 0.0,
-              "z": 0.0
-            },
-            "scale": {
-              "x": 32.0,
-              "y": 32.0,
-              "z": 32.0
-            }
-          },
-          "zIndex": 0
-        },
-        {
-          "UniqueId": 3,
-          "components": [
-            {
-              "properties": {
-                "UniqueId": 3,
-                "color": {
-                  "w": 1.0,
-                  "x": 1.0,
-                  "y": 1.0,
-                  "z": 1.0
-                },
-                "model": "assets/models/snowman.obj",
-                "shape": "custom"
-              },
-              "type": "mario.components.MeshRenderer"
-            }
-          ],
-          "name": "snowman",
-          "transform": {
-            "position": {
-              "x": -16.0,
-              "y": 16.0,
-              "z": 144.0
-            },
-            "rotation": {
-              "x": 0.0,
-              "y": 0.0,
-              "z": 0.0
-            },
-            "scale": {
-              "x": 32.0,
-              "y": 32.0,
-              "z": 32.0
-            }
-          },
-          "zIndex": 0
-        }
-      ]
-    },
-    {
-      "camera": {
         "distance": 600.0,
         "pitch": 35.0,
         "target": {
@@ -423,26 +293,26 @@
       ],
       "playerSprite": {
         "animation": {
-          "frameCount": 60,
-          "frameHeight": 64,
-          "frameWidth": 64,
-          "framesPerSecond": 60.0,
+          "frameCount": 18,
+          "frameHeight": 128,
+          "frameWidth": 128,
+          "framesPerSecond": 6.0,
           "loop": true
         },
-        "height": 64.0,
+        "height": 128.0,
         "texture": {
-          "assetId": "lantern_seed_idle",
-          "filepath": "assets/sprites/lantern_seed_idle.png",
-          "height": 64,
-          "width": 3840
+          "assetId": "mask_warden_idle_down",
+          "filepath": "assets/sprites/mask_warden_idle_down.png",
+          "height": 128,
+          "width": 2304
         },
         "textureCoords": [
           {
-            "x": 0.01666666753590107,
+            "x": 0.0555555559694767,
             "y": 1.0
           },
           {
-            "x": 0.01666666753590107,
+            "x": 0.0555555559694767,
             "y": 0.0
           },
           {
@@ -454,8 +324,9 @@
             "y": 1.0
           }
         ],
-        "width": 64.0
-      }
+        "width": 128.0
+      },
+      "playerTile": 0
     }
   ],
   "schemaVersion": 2

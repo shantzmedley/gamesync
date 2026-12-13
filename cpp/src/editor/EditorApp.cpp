@@ -34,7 +34,7 @@
 namespace mario::editor {
 namespace {
 
-enum class PaletteSprite { Square, LanternSeed };
+enum class PaletteSprite { Square, LanternSeed, MaskWarden };
 constexpr char SpriteDragPayload[] = "MARIO_PALETTE_SPRITE";
 
 [[noreturn]] void sdlFailure(const std::string& operation) {
@@ -160,6 +160,10 @@ struct EditorApp::Impl {
         const auto& lanternSheet = session->lanternSeedSprite().texture.resolvedPath;
         if (std::filesystem::is_regular_file(lanternSheet)) {
             lanternSeedBinding = renderer->spriteTextureBinding(lanternSheet);
+        }
+        const auto& maskSheet = session->maskWardenSprite().texture.resolvedPath;
+        if (std::filesystem::is_regular_file(maskSheet)) {
+            maskWardenBinding = renderer->spriteTextureBinding(maskSheet);
         }
         session->loadLevel();
 
@@ -557,6 +561,7 @@ struct EditorApp::Impl {
         switch (sprite) {
         case PaletteSprite::Square: session->beginPlacement(0); break;
         case PaletteSprite::LanternSeed: session->beginLanternSeedPlacement(); break;
+        case PaletteSprite::MaskWarden: session->beginMaskWardenPlacement(); break;
         }
     }
 
@@ -621,13 +626,21 @@ struct EditorApp::Impl {
             } else {
                 ui::hint("Lantern Seed spritesheet not found in assets/sprites");
             }
-            if ((session->pendingTile() || session->pendingLanternSeed()) && ImGui::Button("Cancel placement")) {
+            if (maskWardenBinding != nullptr) {
+                ImGui::SameLine();
+                placementSpriteButton("Mask Warden", maskWardenBinding, session->maskWardenSprite().textureCoordinates,
+                                      PaletteSprite::MaskWarden, session->pendingMaskWarden());
+            } else {
+                ui::hint("Mask Warden spritesheet not found in assets/sprites");
+            }
+            if ((session->pendingTile() || session->pendingLanternSeed() || session->pendingMaskWarden()) &&
+                ImGui::Button("Cancel placement")) {
                 session->cancelPlacement();
             }
 
             ImGui::Separator();
             ui::sectionHeader(MARIO_ICON_PLAYER, "Player sprite");
-            ui::hint("Used for every player in this scene during play");
+            ui::hint("Local player keeps this appearance when changing 2D scenes");
             const auto& playerSprite = session->world().playerSprite();
             if (playerSprite) {
                 const auto filename = playerSprite->texture.resolvedPath.filename().string();
@@ -641,6 +654,8 @@ struct EditorApp::Impl {
                 session->setPlayerTile(0);
             }
             ImGui::SetItemTooltip("Use Square as the player sprite");
+            if (ImGui::Button("Mask Warden##player")) { session->useMaskWardenForPlayer(); }
+            ImGui::SetItemTooltip("Use the four-direction animated Mask Warden for the local player");
 
             ImGui::Separator();
             ui::sectionHeader(MARIO_ICON_CAMERA, "2D view");
@@ -782,6 +797,7 @@ struct EditorApp::Impl {
     SDL_GPUDevice* device = nullptr;
     std::unique_ptr<GpuRenderer> renderer;
     const SDL_GPUTextureSamplerBinding* lanternSeedBinding = nullptr;
+    const SDL_GPUTextureSamplerBinding* maskWardenBinding = nullptr;
     ui::LoadedFonts fonts;
     std::string imguiIniPath;
     std::optional<ViewPointer> hover;

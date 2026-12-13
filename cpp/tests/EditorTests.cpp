@@ -144,6 +144,185 @@ void testAnimatedSpritePlayback() {
     session->stopPlay();
 }
 
+void testMaskWardenPlacement() {
+    Fixture fixture;
+    auto session = fixture.makeSession();
+    session->beginLanternSeedPlacement();
+    session->beginMaskWardenPlacement();
+    REQUIRE(session->pendingMaskWarden());
+    REQUIRE(!session->pendingLanternSeed());
+    REQUIRE(!session->pendingTile());
+    const auto sheet = session->paths().assetsRoot() / "sprites" / "mask_warden_idle_down.png";
+    const auto preview = session->renderSprites(core::Vec2{69.0F, 71.0F});
+    REQUIRE(preview.size() == 1);
+    if (!preview.empty()) {
+        REQUIRE(preview.front().preview);
+        REQUIRE(preview.front().texturePath == sheet);
+        REQUIRE(preview.front().position.x == 64.0F && preview.front().position.y == 64.0F);
+    }
+    session->cancelPlacement();
+    REQUIRE(!session->pendingMaskWarden());
+    session->beginMaskWardenPlacement();
+    session->clickAt({69.0F, 71.0F});
+    REQUIRE(!session->pendingMaskWarden());
+    const auto* object = session->selectedObject();
+    REQUIRE(object != nullptr && object->name == "Mask Warden");
+    if (object != nullptr) {
+        REQUIRE(object->transform.position.x == 64.0F && object->transform.position.y == 64.0F);
+        REQUIRE(object->spriteRenderer() != nullptr);
+    }
+    REQUIRE(session->useSelectedSpriteForPlayer());
+    REQUIRE(session->save());
+    REQUIRE(session->loadLevel());
+    REQUIRE(session->startLocalPlay());
+    session->update(0.2F);
+    const auto sprites = session->renderSprites();
+    REQUIRE(sprites.size() == 1);
+    if (!sprites.empty()) {
+        REQUIRE(sprites.front().texturePath == sheet);
+        REQUIRE(near(sprites.front().textureCoordinates[2].x, 1.0F / 18.0F, 0.0001F));
+        REQUIRE(sprites.front().size.x == GridSize && sprites.front().size.y == GridSize);
+    }
+    const auto players = session->renderPlayers();
+    REQUIRE(players.size() == 1);
+    if (!players.empty()) { REQUIRE(players.front().texturePath.filename() == "mask_warden_idle_down.png"); }
+    session->stopPlay();
+}
+
+void testMaskWardenPlayerAnimation() {
+    Fixture fixture;
+    auto session = fixture.makeSession();
+    session->useMaskWardenForPlayer();
+    REQUIRE(session->save());
+    REQUIRE(session->loadLevel());
+    REQUIRE(session->world().playerSprite().has_value());
+    REQUIRE(session->startLocalPlay());
+
+    const auto player = [&]() {
+        const auto players = session->renderPlayers();
+        REQUIRE(players.size() == 1);
+        return players.empty() ? RenderPlayer{} : players.front();
+    };
+    REQUIRE(player().texturePath.filename() == "mask_warden_idle_down.png");
+    session->update(0.5F);
+    REQUIRE(near(player().textureCoordinates[2].x, 3.0F / 18.0F, 0.0001F));
+
+    ViewportInputState input;
+    input.focused = true;
+    input.moveRight = true;
+    session->submitInput(input);
+    REQUIRE(player().texturePath.filename() == "mask_warden_move_right.png");
+    REQUIRE(near(player().textureCoordinates[2].x, 0.0F, 0.0001F));
+    session->update(0.2F);
+    REQUIRE(near(player().textureCoordinates[2].x, 1.0F / 18.0F, 0.0001F));
+
+    input.moveRight = false;
+    input.moveUp = true;
+    session->submitInput(input);
+    REQUIRE(player().texturePath.filename() == "mask_warden_move_up.png");
+    REQUIRE(near(player().textureCoordinates[2].x, 0.0F, 0.0001F));
+    input.moveUp = false;
+    input.moveLeft = true;
+    session->submitInput(input);
+    REQUIRE(player().texturePath.filename() == "mask_warden_move_left.png");
+    input.moveLeft = false;
+    input.moveDown = true;
+    session->submitInput(input);
+    REQUIRE(player().texturePath.filename() == "mask_warden_move_down.png");
+
+    input.moveDown = false;
+    session->submitInput(input);
+    REQUIRE(player().texturePath.filename() == "mask_warden_idle_down.png");
+    input.leftStick = {-0.9F, 0.3F};
+    session->submitInput(input);
+    REQUIRE(player().texturePath.filename() == "mask_warden_move_left.png");
+    input.focused = false;
+    session->submitInput(input);
+    REQUIRE(player().texturePath.filename() == "mask_warden_idle_left.png");
+    session->stopPlay();
+
+    auto client = fixture.makeSession();
+    REQUIRE(session->startHost(7779));
+    REQUIRE(client->startJoin("127.0.0.1", 7779));
+    session->update(0.1F);
+    client->update(0.1F);
+    input = {};
+    input.focused = true;
+    input.moveRight = true;
+    session->submitInput(input);
+    const auto players = session->renderPlayers();
+    REQUIRE(players.size() == 2);
+    for (const auto& visible : players) {
+        REQUIRE(visible.texturePath.filename() ==
+                (visible.local ? "mask_warden_move_right.png" : "mask_warden_idle_down.png"));
+    }
+    client->stopPlay();
+    session->stopPlay();
+
+    session->setPlayerTile(0);
+    REQUIRE(session->startLocalPlay());
+    REQUIRE(player().texturePath.empty());
+    session->stopPlay();
+}
+
+void testPlayerAppearanceAcrossScenes() {
+    Fixture fixture;
+    auto session = fixture.makeSession();
+    const auto firstId = session->activeScene().id;
+    session->useMaskWardenForPlayer();
+    const auto* second = session->addScene("Second", core::SceneKind::TwoD);
+    REQUIRE(second != nullptr);
+    const auto secondId = second->id;
+    session->setPlayerTile(3);
+    const auto* third = session->addScene("3D", core::SceneKind::ThreeD);
+    REQUIRE(third != nullptr);
+    const auto thirdId = third->id;
+
+    const auto localPlayer = [&]() {
+        const auto players = session->renderPlayers();
+        REQUIRE(players.size() == 1);
+        return players.empty() ? RenderPlayer{} : players.front();
+    };
+
+    REQUIRE(session->switchScene(firstId));
+    REQUIRE(session->startLocalPlay());
+    ViewportInputState left;
+    left.focused = true;
+    left.moveLeft = true;
+    session->submitInput(left);
+    session->update(0.2F);
+    const auto before = localPlayer();
+    REQUIRE(before.texturePath.filename() == "mask_warden_move_left.png");
+    REQUIRE(session->switchScene(secondId));
+    const auto after = localPlayer();
+    REQUIRE(after.texturePath == before.texturePath);
+    REQUIRE(near(after.textureCoordinates[2].x, before.textureCoordinates[2].x, 0.0001F));
+    session->submitInput({});
+    REQUIRE(localPlayer().texturePath.filename() == "mask_warden_idle_left.png");
+    REQUIRE(session->switchScene(thirdId));
+    REQUIRE(session->switchScene(secondId));
+    REQUIRE(localPlayer().texturePath.filename() == "mask_warden_idle_left.png");
+    session->stopPlay();
+
+    // A new play session uses its starting scene, including the tile fallback.
+    REQUIRE(session->startLocalPlay());
+    REQUIRE(localPlayer().texturePath.empty());
+    REQUIRE(near(localPlayer().textureCoordinates[2].x, 3.0F / 14.0F, 0.0001F));
+    REQUIRE(session->switchScene(firstId));
+    REQUIRE(localPlayer().texturePath.empty());
+    REQUIRE(near(localPlayer().textureCoordinates[2].x, 3.0F / 14.0F, 0.0001F));
+    session->stopPlay();
+
+    // Starting in 3D chooses the first 2D scene encountered.
+    REQUIRE(session->switchScene(thirdId));
+    REQUIRE(session->startLocalPlay());
+    REQUIRE(session->switchScene(secondId));
+    REQUIRE(session->switchScene(firstId));
+    REQUIRE(localPlayer().texturePath.empty());
+    REQUIRE(near(localPlayer().textureCoordinates[2].x, 3.0F / 14.0F, 0.0001F));
+    session->stopPlay();
+}
+
 void testDeleteSelected() {
     Fixture fixture;
     auto session = fixture.makeSession();
@@ -773,6 +952,7 @@ void testScenePortalTransitions() {
     auto* forwardPortal = session->addScriptedToSelected("mario.components.ScenePortal");
     REQUIRE(forwardPortal != nullptr);
     forwardPortal->properties["targetSceneId"] = static_cast<float>(scene2Id);
+    session->useMaskWardenForPlayer();
 
     // Portal properties survive save/reload.
     REQUIRE(session->save());
@@ -801,6 +981,11 @@ void testScenePortalTransitions() {
         touchPos1 = localPos();
     }
     REQUIRE(session->activeScene().id == scene2Id);
+    const auto playersAfterPortal = session->renderPlayers();
+    REQUIRE(playersAfterPortal.size() == 1);
+    if (!playersAfterPortal.empty()) {
+        REQUIRE(playersAfterPortal.front().texturePath.filename() == "mask_warden_move_up.png");
+    }
     // Player stays at the exact same position on the new map.
     REQUIRE(near(localPos().x, touchPos1.x, 0.001F));
     REQUIRE(near(localPos().y, touchPos1.y, 0.001F));
@@ -890,6 +1075,9 @@ void testCustomModelPlacementAndRendering() {
 int main() {
     testPlaceSelectAndSave();
     testAnimatedSpritePlayback();
+    testMaskWardenPlacement();
+    testMaskWardenPlayerAnimation();
+    testPlayerAppearanceAcrossScenes();
     testDeleteSelected();
     testSnapToGrid();
     test2DCamera();

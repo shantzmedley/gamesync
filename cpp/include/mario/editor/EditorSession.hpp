@@ -136,8 +136,11 @@ public:
     // Sprite placement (2D scenes)
     void beginPlacement(std::size_t tileIndex);
     void beginLanternSeedPlacement();
+    void beginMaskWardenPlacement();
     [[nodiscard]] const core::Sprite& lanternSeedSprite() const noexcept;
+    [[nodiscard]] const core::Sprite& maskWardenSprite() const noexcept;
     [[nodiscard]] bool pendingLanternSeed() const noexcept;
+    [[nodiscard]] bool pendingMaskWarden() const noexcept;
     [[nodiscard]] std::optional<std::size_t> pendingTile() const noexcept;
     core::GameObject* placeAt(core::Vec2 worldPosition);
     // Left click in a 2D scene: place, select, or report that editing is locked.
@@ -191,6 +194,7 @@ public:
     bool removeScriptedFromSelected();
     void setPlayerTile(std::size_t tileIndex);
     bool useSelectedSpriteForPlayer();
+    void useMaskWardenForPlayer();
 
     // Play
     [[nodiscard]] bool playAvailable() const noexcept;
@@ -222,11 +226,15 @@ public:
     void render(render::IRenderer& renderer, float aspect, std::optional<ViewPointer> hover = std::nullopt) const;
 
 private:
+    enum class PlayerFacing { Down, Up, Left, Right };
+    enum class SpriteAsset { LanternSeed, MaskWarden };
+
     void render2D(render::IRenderer& renderer, float aspect, std::optional<ViewPointer> hover) const;
     void render3D(render::IRenderer& renderer, float aspect, std::optional<ViewPointer> hover) const;
     void clearSceneState();
     void bindPlayScene();
     void onPlayStarted(std::string message);
+    void capturePlayerAppearance();
     void reportStartFailure(const std::string& error, const char* fallback);
     void processScriptTriggers();
     void seedOverlappingScripts();
@@ -235,9 +243,13 @@ private:
     core::Level level_;
     EditorPlayIntegration play_;
     core::Sprite lanternSeedSprite_;
+    core::Sprite maskWardenSprite_;
+    std::optional<core::Sprite> playPlayerSprite_;
+    std::size_t playPlayerTile_ = 0;
+    bool playPlayerAppearanceInitialized_ = false;
     std::optional<core::StableId> selected_;
     std::optional<std::size_t> pendingTile_;
-    bool pendingLanternSeed_ = false;
+    std::optional<SpriteAsset> pendingSprite_;
     std::optional<core::MeshShape> pendingMesh_;
     std::optional<std::filesystem::path> pendingModel_;
     core::MeshAssetCache meshCache_;
@@ -245,6 +257,9 @@ private:
     Camera2D camera2D_{};
     float snapStep_ = GridSize;
     double playElapsed_ = 0.0;
+    double playerAnimationStarted_ = 0.0;
+    PlayerFacing playerFacing_ = PlayerFacing::Down;
+    bool playerMoving_ = false;
     std::string status_ = "Initializing";
     bool levelLoaded_ = false;
 };
