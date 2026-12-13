@@ -4,6 +4,8 @@
 
 ## Project Overview
 
+The GitHub repository is `shantzmedley/gamesync`; the local checkout folder and C++ `mario` namespaces/targets retain their existing names. SpriteRenderer saves use `gamesync.components.SpriteRenderer`; `LevelIO` accepts the legacy `tsea.components.SpriteRenderer` name and migrates it on save.
+
 **Mario Editor** is a standalone C++20 2D/3D level editor and runtime built with SDL3, SDL_GPU (HLSL shaders compiled with `dxc`), Dear ImGui (docking), `nlohmann/json`, `stb`, and an optional sibling `SyncVibe` checkout (`../SyncVibe`) for networked Play mode.
 
 ## Repository Layout

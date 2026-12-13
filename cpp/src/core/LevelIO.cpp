@@ -35,7 +35,8 @@ namespace {
 
 using Json = nlohmann::json;
 
-constexpr std::string_view SpriteRendererType = "tsea.components.SpriteRenderer";
+constexpr std::string_view SpriteRendererType = "gamesync.components.SpriteRenderer";
+constexpr std::string_view LegacySpriteRendererType = "tsea.components.SpriteRenderer";
 constexpr std::string_view MovementType = "mario.components.Movement";
 constexpr std::string_view MeshRendererType = "mario.components.MeshRenderer";
 std::atomic<std::uint64_t> TemporaryFileCounter{0};
@@ -346,7 +347,7 @@ GameObject readObject(const Json& objectJson, const ProjectPaths& paths, const s
             fail(source, componentLocation + ".properties.UniqueId", "duplicate component ID " + std::to_string(id));
         }
 
-        if (type == SpriteRendererType) {
+        if (type == SpriteRendererType || type == LegacySpriteRendererType) {
             object.components.emplace_back(readSpriteRenderer(component, paths, source, componentLocation));
         } else if (type == MovementType) {
             object.components.emplace_back(readMovement(component, id, source, componentLocation));

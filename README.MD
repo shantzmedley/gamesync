@@ -125,7 +125,7 @@ C++-saved level in the old editor.
 
 ## Editor behavior
 
-The editor provides the `Inspector`, `tsea`, and `Game Viewport` panels. The
+The editor provides the `Inspector`, `gamesync`, and `Game Viewport` panels. The
 viewport is a resizable 16:9 render target with the original Y-up 1280x672
 world projection and camera origin `(-250, 0)`. Drag **Square** or **Lantern Seed**
 from the spritesheet palette onto the viewport, or click an entry and then click

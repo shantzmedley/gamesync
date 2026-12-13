@@ -57,7 +57,7 @@
                   "width": 16.0
                 }
               },
-              "type": "tsea.components.SpriteRenderer"
+              "type": "gamesync.components.SpriteRenderer"
             },
             {
               "properties": {
@@ -135,7 +135,7 @@
                   "width": 64.0
                 }
               },
-              "type": "tsea.components.SpriteRenderer"
+              "type": "gamesync.components.SpriteRenderer"
             },
             {
               "properties": {
@@ -390,7 +390,7 @@
                   "width": 16.0
                 }
               },
-              "type": "tsea.components.SpriteRenderer"
+              "type": "gamesync.components.SpriteRenderer"
             },
             {
               "properties": {

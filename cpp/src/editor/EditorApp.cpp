@@ -330,7 +330,7 @@ struct EditorApp::Impl {
             ImGuiID center = dockspaceId;
             const ImGuiID palette = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.22F, nullptr, &center);
             const ImGuiID inspector = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.24F, nullptr, &center);
-            ImGui::DockBuilderDockWindow("tsea", palette);
+            ImGui::DockBuilderDockWindow("gamesync", palette);
             ImGui::DockBuilderDockWindow("Inspector", inspector);
             ImGui::DockBuilderDockWindow("Game Viewport", center);
             ImGui::DockBuilderFinish(dockspaceId);
@@ -573,7 +573,7 @@ struct EditorApp::Impl {
     }
 
     void renderPalette() {
-        ImGui::Begin("tsea");
+        ImGui::Begin("gamesync");
         renderScenes();
         ImGui::Separator();
 

@@ -103,6 +103,14 @@ void testCheckedInLevel(const ProjectPaths& paths) {
     require(firstRenderer->sprite.texture.assetId == "spritesheet",
             "Legacy spritesheet did not acquire portable asset ID");
     require(!firstRenderer->sprite.animation, "Legacy sprite unexpectedly acquired animation settings");
+    const auto migrated = LevelIO::saveString(world, paths);
+    require(Json::parse(migrated)["objects"][0]["components"][0]["type"] ==
+                "gamesync.components.SpriteRenderer",
+            "Legacy SpriteRenderer type was not migrated on save");
+    const auto reloaded = LevelIO::loadString(migrated, paths, "gamesync-fixture");
+    const auto* migratedRenderer = reloaded.objects().front().spriteRenderer();
+    require(migratedRenderer != nullptr && migratedRenderer->id == firstRenderer->id,
+            "Renamed SpriteRenderer did not load with its original component ID");
     require(paths.resolveTexture("", R"(Z:\another-machine\spritesheet.png)") == paths.spriteSheet(),
             "Foreign Windows path did not use the cross-platform spritesheet fallback");
 }
@@ -121,6 +129,9 @@ void testSpriteAnimationRoundTrip(const ProjectPaths& paths) {
     renderer->sprite.animation = mario::core::SpriteAnimation{64, 64, 60, 60.0F, true};
 
     const auto text = LevelIO::saveString(world, paths);
+    require(Json::parse(text)["objects"][0]["components"][0]["type"] ==
+                "gamesync.components.SpriteRenderer",
+            "New sprites did not use the gamesync component type");
     const auto loaded = LevelIO::loadString(text, paths, "animated-sprite");
     const auto& animation = loaded.objects().front().spriteRenderer()->sprite.animation;
     require(animation.has_value(), "Sprite animation did not survive save and load");
