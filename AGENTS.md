@@ -64,6 +64,8 @@ Game-specific behaviors live one-per-file in `cpp/src/gamescripts/` and self-reg
 
 ## Build & Test
 
+Windows clang/Visual Studio and MSVC Debug builds emit CodeView/PDB symbols (clang uses `-g -Xclang -gcodeview`). Use LLDB, not GDB: GDB cannot resolve this build's source breakpoints. In newer CLion versions, the toolbar's `Debug | GDB` dropdown selects a separate debugger profile per run configuration/CMake profile; choose LLDB there, even after changing the CMake toolchain to Visual Studio. The selection is stored in `.idea/workspace.xml` under `SelectedDebugProfileService`, separately from toolchains. Run versus Debug does not change the CMake build type or symbol flags; do not add `-gdwarf-4` globally to work around a debugger mismatch.
+
 An active CLion/CMake build directory exists at `cmake-build-debug/` (and VS/presets under `out/build/`). To build and run the test suite from `cmake-build-debug`:
 
 ```powershell
