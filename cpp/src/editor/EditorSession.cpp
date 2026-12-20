@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cinttypes>
 #include <cmath>
 #include <exception>
 #include <utility>
 
+#include "mario/RuntimeLog.hpp"
 #include "mario/editor/Viewport.hpp"
 #include "mario/gamescripts/Script.hpp"
 
@@ -85,6 +87,25 @@ std::array<Vec2, 4> spriteCoordinatesAt(const core::Sprite& sprite, const double
                                           sprite.texture.pixelHeight, animation.frameWidth, animation.frameHeight);
 }
 
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+bool animationActive(const core::SpriteAnimation& animation, const double seconds) {
+    return animation.frameCount > 1 && animation.framesPerSecond > 0.0F &&
+           (animation.loop || seconds * animation.framesPerSecond < animation.frameCount);
+}
+
+void logObject(const char* action, const StableId sceneId, const GameObject& object) {
+    const auto& position = object.transform.position;
+    MARIO_RUNTIME_LOG("scene", "Object %s: scene=%" PRIu64 " object=%" PRIu64 " name=\"%s\" position=(%g, %g, %g)",
+                      action, sceneId, object.id, object.name.c_str(), position.x, position.y, position.z);
+}
+
+void logObjectAnimation(const char* action, const StableId sceneId, const GameObject& object,
+                        const core::Sprite& sprite) {
+    MARIO_RUNTIME_LOG("animation", "Object animation %s: scene=%" PRIu64 " object=%" PRIu64 " asset=%s", action,
+                      sceneId, object.id, sprite.texture.assetId.c_str());
+}
+#endif
+
 } // namespace
 
 float snapToGrid(const float value) { return snapToGrid(value, GridSize); }
@@ -136,6 +157,7 @@ EditorSession::EditorSession(std::unique_ptr<core::ILevelStore> store, std::uniq
 }
 
 bool EditorSession::loadLevel() {
+    MARIO_RUNTIME_LOG("engine", "Loading level");
     try {
         level_ = store_->load();
         levelLoaded_ = true;
@@ -146,10 +168,17 @@ bool EditorSession::loadLevel() {
         for (const auto& scene : level_.scenes()) { objectCount += scene.world.objects().size(); }
         status_ = "Loaded " + std::to_string(objectCount) + " objects in " + std::to_string(level_.scenes().size()) +
                   " scene(s)";
+        MARIO_RUNTIME_LOG("scene", "%s (active scene=%" PRIu64 ")", status_.c_str(), level_.activeSceneId());
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+        for (const auto& scene : level_.scenes()) {
+            for (const auto& object : scene.world.objects()) { logObject("loaded", scene.id, object); }
+        }
+#endif
         return true;
     } catch (const std::exception& error) {
         levelLoaded_ = false;
         status_ = std::string("Level load failed: ") + error.what();
+        MARIO_RUNTIME_LOG("engine", "%s", status_.c_str());
         return false;
     }
 }
@@ -162,9 +191,11 @@ bool EditorSession::save(const std::string& successMessage) {
     try {
         store_->save(level_);
         status_ = successMessage;
+        MARIO_RUNTIME_LOG("engine", "%s", status_.c_str());
         return true;
     } catch (const std::exception& error) {
         status_ = std::string("Save failed: ") + error.what();
+        MARIO_RUNTIME_LOG("engine", "%s", status_.c_str());
         return false;
     }
 }
@@ -204,6 +235,7 @@ core::Scene* EditorSession::addScene(const std::string& name, const core::SceneK
     bindPlayScene();
     status_ = std::string("Added ") + (kind == core::SceneKind::ThreeD ? "3D" : "2D") + " scene '" +
               level_.activeScene().name + "'";
+    MARIO_RUNTIME_LOG("scene", "%s (scene=%" PRIu64 ")", status_.c_str(), id);
     return level_.find(id);
 }
 
@@ -219,16 +251,27 @@ bool EditorSession::removeScene(const StableId id) {
         bindPlayScene();
     }
     status_ = "Removed scene";
+    MARIO_RUNTIME_LOG("scene", "Removed scene=%" PRIu64 " (active scene=%" PRIu64 ")", id, level_.activeSceneId());
     return true;
 }
 
 bool EditorSession::switchScene(const StableId id) {
     if (id == level_.activeSceneId()) { return true; }
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+    const auto previousSceneId = level_.activeSceneId();
+    if (play_.running() && level_.find(id)) { logSceneActivity(false); }
+#endif
     if (!level_.setActiveScene(id)) { return false; }
+    MARIO_RUNTIME_LOG("scene", "Switched from scene=%" PRIu64 " to scene=%" PRIu64 " (\"%s\")", previousSceneId, id,
+                      activeScene().name.c_str());
     clearSceneState();
     bindPlayScene();
     if (play_.running()) {
         if (!is3D() && !playPlayerAppearanceInitialized_) { capturePlayerAppearance(); }
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+        logSceneActivity(true);
+        updatePlayerAnimationLog();
+#endif
         seedOverlappingScripts();
     } else {
         overlappingScripts_.clear();
@@ -300,6 +343,7 @@ bool EditorSession::selectWithRay(const core::Ray& ray) {
 bool EditorSession::deleteSelected() {
     if (!selected_ || editingLocked() || !world().removeObject(*selected_)) { return false; }
     status_ = "Deleted object " + std::to_string(*selected_);
+    MARIO_RUNTIME_LOG("scene", "Object removed: scene=%" PRIu64 " object=%" PRIu64, level_.activeSceneId(), *selected_);
     selected_.reset();
     return true;
 }
@@ -353,6 +397,9 @@ GameObject* EditorSession::placeAt(const Vec2 worldPosition) {
         }
         return world().createSpriteObject(maskWardenSprite_, snapped, "Mask Warden");
     }();
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+    logObject("added", level_.activeSceneId(), placed);
+#endif
     selected_ = placed.id;
     pendingTile_.reset();
     pendingSprite_.reset();
@@ -424,6 +471,9 @@ GameObject* EditorSession::placeMeshAt(const Vec3 groundPosition) {
     } else {
         placed = &world().createMeshObject(*pendingMesh_, position);
     }
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+    logObject("added", level_.activeSceneId(), *placed);
+#endif
     selected_ = placed->id;
     pendingMesh_.reset();
     pendingModel_.reset();
@@ -617,6 +667,11 @@ void EditorSession::onPlayStarted(std::string message) {
     playPlayerAppearanceInitialized_ = false;
     if (!is3D()) { capturePlayerAppearance(); }
     status_ = std::move(message);
+    MARIO_RUNTIME_LOG("play", "Play session started in scene=%" PRIu64 ": %s", level_.activeSceneId(), status_.c_str());
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+    logSceneActivity(true);
+    updatePlayerAnimationLog();
+#endif
 }
 
 void EditorSession::capturePlayerAppearance() {
@@ -627,6 +682,7 @@ void EditorSession::capturePlayerAppearance() {
 
 void EditorSession::reportStartFailure(const std::string& error, const char* fallback) {
     status_ = error.empty() ? fallback : error;
+    MARIO_RUNTIME_LOG("play", "Play start failed: %s", status_.c_str());
 }
 
 bool EditorSession::startLocalPlay() {
@@ -667,6 +723,9 @@ bool EditorSession::startJoin(const std::string& host, const std::uint16_t port)
 }
 
 void EditorSession::stopPlay() {
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+    if (play_.running()) { logPlayStopped(); }
+#endif
     play_.stop();
     overlappingScripts_.clear();
     playPlayerSprite_.reset();
@@ -675,11 +734,25 @@ void EditorSession::stopPlay() {
 }
 
 void EditorSession::update(const float deltaSeconds) {
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+    const bool wasPlaying = play_.running();
+    const auto previousElapsed = playElapsed_;
+#endif
     play_.pump(deltaSeconds);
     if (play_.running()) {
         playElapsed_ += deltaSeconds;
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+        logFinishedAnimations(previousElapsed);
+#endif
         processScriptTriggers();
     }
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+    if (play_.running()) {
+        updatePlayerAnimationLog();
+    } else if (wasPlaying) {
+        logPlayStopped();
+    }
+#endif
     for (const auto& event : play_.drainEvents()) {
         if (!event.message.empty()) { status_ = event.message; }
     }
@@ -776,6 +849,8 @@ void EditorSession::processScriptTriggers() {
         context.switchScene = [&pendingSceneSwitch](const StableId targetSceneId) {
             pendingSceneSwitch = targetSceneId;
         };
+        MARIO_RUNTIME_LOG("script", "Player touched scene=%" PRIu64 " object=%" PRIu64 " script=%s", sceneId, object.id,
+                          scripted->typeName.c_str());
         descriptor->onPlayerTouch(scripted->properties, context);
         if (pendingSceneSwitch) { break; }
     }
@@ -795,9 +870,18 @@ void EditorSession::submitInput(const ViewportInputState& input) {
                      : (direction.y > 0.0F ? PlayerFacing::Up : PlayerFacing::Down);
     }
     if (moving != playerMoving_ || facing != playerFacing_) {
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+        if (moving != playerMoving_) {
+            MARIO_RUNTIME_LOG("movement", "Local player movement input %s (scene=%" PRIu64 ")",
+                              moving ? "started" : "stopped", level_.activeSceneId());
+        }
+#endif
         playerAnimationStarted_ = playElapsed_;
         playerMoving_ = moving;
         playerFacing_ = facing;
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+        updatePlayerAnimationLog();
+#endif
     }
     if (is3D()) {
         // Make movement relative to where the camera is looking.
@@ -816,12 +900,94 @@ std::string EditorSession::playStatus() const { return play_.status(); }
 
 bool EditorSession::handleEscape() {
     if (play_.running()) {
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+        logPlayStopped();
+#endif
         play_.stop();
         status_ = "Play stopped";
         return false;
     }
     return true;
 }
+
+const char* EditorSession::maskWardenAnimationId() const noexcept {
+    constexpr std::array idle{"mask_warden_idle_down", "mask_warden_idle_up", "mask_warden_idle_left",
+                              "mask_warden_idle_right"};
+    constexpr std::array move{"mask_warden_move_down", "mask_warden_move_up", "mask_warden_move_left",
+                              "mask_warden_move_right"};
+    return (playerMoving_ ? move : idle)[static_cast<std::size_t>(playerFacing_)];
+}
+
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+void EditorSession::logSceneActivity(const bool starting) const {
+    const auto sceneId = level_.activeSceneId();
+    const auto* action = starting ? "started" : "stopped";
+    for (const auto& object : world().objects()) {
+        const auto* sprite = is3D() ? nullptr : object.spriteRenderer();
+        if (sprite == nullptr && !(is3D() && object.meshRenderer())) { continue; }
+        if (const auto* movement = object.movement()) {
+            if (movement->distance > 0.0F && movement->speed > 0.0F) {
+                MARIO_RUNTIME_LOG("movement", "Object movement %s: scene=%" PRIu64 " object=%" PRIu64, action, sceneId,
+                                  object.id);
+            }
+        } else if (const auto* scripted = sprite ? object.scriptedMovement() : nullptr) {
+            const auto* descriptor = gamescripts::ScriptRegistry::instance().find(scripted->typeName);
+            if (descriptor && descriptor->offset) {
+                MARIO_RUNTIME_LOG("movement", "Movement script %s: scene=%" PRIu64 " object=%" PRIu64 " script=%s",
+                                  action, sceneId, object.id, scripted->typeName.c_str());
+            }
+        }
+        if (sprite && sprite->sprite.animation && animationActive(*sprite->sprite.animation, playElapsed_)) {
+            logObjectAnimation(action, sceneId, object, sprite->sprite);
+        }
+    }
+}
+
+void EditorSession::logFinishedAnimations(const double previousElapsed) const {
+    if (is3D()) { return; }
+    for (const auto& object : world().objects()) {
+        const auto* renderer = object.spriteRenderer();
+        if (!renderer || !renderer->sprite.animation) { continue; }
+        const auto& animation = *renderer->sprite.animation;
+        if (!animation.loop && animationActive(animation, previousElapsed) &&
+            !animationActive(animation, playElapsed_)) {
+            logObjectAnimation("finished", level_.activeSceneId(), object, renderer->sprite);
+        }
+    }
+}
+
+void EditorSession::updatePlayerAnimationLog() {
+    const auto playerId = is3D() ? std::nullopt : play_.localPlayerId();
+    const auto* sprite = playPlayerSprite_ ? &*playPlayerSprite_ : nullptr;
+    const bool maskWarden = sprite && sprite->texture.assetId == MaskWardenAssetId;
+    const double seconds = maskWarden ? playElapsed_ - playerAnimationStarted_ : playElapsed_;
+    if (!playerId || !sprite || !sprite->animation || !animationActive(*sprite->animation, seconds)) {
+        stopPlayerAnimationLog();
+        return;
+    }
+    const auto* clip = maskWarden ? maskWardenAnimationId() : sprite->texture.assetId.c_str();
+    if (loggedAnimatedPlayer_ == playerId && loggedPlayerAnimation_ == clip) { return; }
+    stopPlayerAnimationLog();
+    loggedAnimatedPlayer_ = playerId;
+    loggedPlayerAnimation_ = clip;
+    MARIO_RUNTIME_LOG("animation", "Local player animation started: player=%" PRIu32 " asset=%s", *playerId, clip);
+}
+
+void EditorSession::stopPlayerAnimationLog() {
+    if (!loggedAnimatedPlayer_) { return; }
+    MARIO_RUNTIME_LOG("animation", "Local player animation stopped: player=%" PRIu32 " asset=%s",
+                      *loggedAnimatedPlayer_, loggedPlayerAnimation_.c_str());
+    loggedAnimatedPlayer_.reset();
+    loggedPlayerAnimation_.clear();
+}
+
+void EditorSession::logPlayStopped() {
+    logSceneActivity(false);
+    stopPlayerAnimationLog();
+    if (playerMoving_) { MARIO_RUNTIME_LOG("movement", "Local player movement input stopped (Play ended)"); }
+    MARIO_RUNTIME_LOG("play", "Play session ended in scene=%" PRIu64, level_.activeSceneId());
+}
+#endif
 
 std::vector<RenderSprite> EditorSession::renderSprites(const std::optional<Vec2> hoverWorld) const {
     std::vector<RenderSprite> sprites;
@@ -941,9 +1107,7 @@ std::vector<RenderPlayer> EditorSession::renderPlayers() const {
         player.textureCoordinates = coordinates;
         if (sprite) { player.texturePath = sprite->texture.resolvedPath; }
         if (proxy.local && !is3D() && sprite && sprite->texture.assetId == MaskWardenAssetId) {
-            constexpr std::array<const char*, 4> names{"down", "up", "left", "right"};
-            const auto filename = std::string{"mask_warden_"} + (playerMoving_ ? "move_" : "idle_") +
-                                  names[static_cast<std::size_t>(playerFacing_)] + ".png";
+            const auto filename = std::string{maskWardenAnimationId()} + ".png";
             player.texturePath = sprite->texture.resolvedPath.parent_path() / filename;
             player.textureCoordinates = spriteCoordinatesAt(*sprite, playElapsed_ - playerAnimationStarted_);
         }

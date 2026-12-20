@@ -101,6 +101,28 @@ Use `-DMARIO_BUILD_TESTS=OFF` when automated targets are unnecessary. Mario
 uses its own source/binary directories rather than `CMAKE_SOURCE_DIR`, so it
 can also be embedded with `add_subdirectory`.
 
+## Runtime diagnostics
+
+Runtime logging is compiled out by default. To enable it, add
+`-DMARIO_ENABLE_RUNTIME_LOGGING=ON` to your CMake configure command (or your
+CLion profile's CMake options) and rebuild. Set it back to `OFF` and rebuild
+to remove the instrumentation.
+
+Run the rebuilt editor from a terminal or CLion's Run/Debug console. Logs go
+to standard error, with elapsed timestamps and categories. To capture them
+from PowerShell, run `.\mario_editor.exe 2> runtime.log` from the directory
+containing the executable.
+
+Logs cover initialization and shutdown, level load/save, scene and object
+changes, Play and connection lifecycle, movement input and object movement
+lifecycles, local-player and object sprite animations, and script triggers.
+Network activity is summarized about once per second of pumping, with a final
+summary at stop: client-to-host input submissions, host-to-client snapshots
+received, and authoritative host ticks advanced. These are SyncVibe API
+observations, not wire packet counts, payload dumps, or per-peer receive stats.
+On a host, client counts refer to its built-in local client; run the joining
+editor with logging enabled to see that client's counts.
+
 ## Level format migration
 
 The reader accepts the original Java root-array `level.txt` format and

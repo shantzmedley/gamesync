@@ -1,10 +1,13 @@
 #include "mario/editor/INetworkPlaySession.hpp"
 
+#include <cinttypes>
 #include <cmath>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "mario/RuntimeLog.hpp"
 
 #if MARIO_ENABLE_NETWORK_PLAY
 #include <SyncVibe/Runtime.h>
@@ -95,12 +98,17 @@ public:
         events_.clear();
         desiredInput_ = {};
         runtimeEventError_.clear();
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+        latestReceivedTick_ = 0;
+#endif
         state_ = {};
         state_.role = config.role;
         state_.connection = PlayConnectionState::Connecting;
         state_.endpoint = config.role == PlaySessionRole::Host ? "127.0.0.1" : config.host;
         state_.port = config.port;
         state_.status = config.role == PlaySessionRole::Host ? "Starting local host" : "Starting client";
+        MARIO_RUNTIME_LOG("network", "%s (endpoint=%s, requested port=%u)", state_.status.c_str(),
+                          state_.endpoint.c_str(), static_cast<unsigned>(state_.port));
 
         if (config.role == PlaySessionRole::Host) {
             server_ = std::make_unique<ServerSession>();
@@ -108,6 +116,7 @@ public:
             if (!serverStatus.ok()) { return failStart("Server start failed: " + serverStatus.message, error); }
             state_.port = server_->BoundPort();
             if (state_.port == 0) { return failStart("Server start failed: no bound port", error); }
+            MARIO_RUNTIME_LOG("network", "Host ready for joins on port %u", static_cast<unsigned>(state_.port));
         } else if (config.host.empty() || config.port == 0) {
             return failStart("Client start failed: host and port are required", error);
         }
@@ -138,6 +147,9 @@ public:
                 failRunning("Input submission failed: " + inputStatus.message);
                 return;
             }
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+            ++inputSubmissions_;
+#endif
         }
 
         auto status = client_->Pump(deltaSeconds);
@@ -151,6 +163,9 @@ public:
                 failRunning("Server pump failed: " + status.message);
                 return;
             }
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+            ++hostTicks_;
+#endif
             status = client_->Pump(0.0F);
             if (!status.ok()) {
                 failRunning("Client receive pump failed: " + status.message);
@@ -165,6 +180,10 @@ public:
             return;
         }
         updateState();
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+        trafficSeconds_ += deltaSeconds;
+        if (trafficSeconds_ >= 1.0) { logTraffic(); }
+#endif
     }
 
     void submitInput(const PlayInput input) override {
@@ -181,12 +200,27 @@ public:
         }
     }
 
-    void setLocalScene(const PlaySceneBinding scene) override { scene_ = scene; }
+    void setLocalScene(const PlaySceneBinding scene) override {
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+        if (running_ && scene.sceneId != scene_.sceneId) {
+            MARIO_RUNTIME_LOG("network", "Local client scene changed from %" PRIu32 " to %" PRIu32, scene_.sceneId,
+                              scene.sceneId);
+        }
+#endif
+        scene_ = scene;
+    }
 
     bool replicatesScenes() const noexcept override { return true; }
 
     void stop() noexcept override {
         try {
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+            if (running_) {
+                logTraffic();
+                MARIO_RUNTIME_LOG("network", "%s session stopped on port %u", roleName(),
+                                  static_cast<unsigned>(state_.port));
+            }
+#endif
             stopSessions();
             running_ = false;
             state_.connected = false;
@@ -228,7 +262,26 @@ public:
     }
 
 private:
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+    const char* roleName() const noexcept { return server_ ? "host" : "client"; }
+
+    void logTraffic() noexcept {
+        if (inputSubmissions_ != 0 || snapshotsReceived_ != 0 || hostTicks_ != 0) {
+            MARIO_RUNTIME_LOG("traffic",
+                              "%s port=%u: client->host input submissions=%u; "
+                              "host->client snapshots received=%u (latest tick=%" PRIu64 "); host ticks advanced=%u",
+                              roleName(), static_cast<unsigned>(state_.port), inputSubmissions_, snapshotsReceived_,
+                              latestReceivedTick_, hostTicks_);
+        }
+        trafficSeconds_ = 0.0;
+        inputSubmissions_ = 0;
+        snapshotsReceived_ = 0;
+        hostTicks_ = 0;
+    }
+#endif
+
     bool failStart(const std::string& message, std::string& error) {
+        MARIO_RUNTIME_LOG("network", "Start failed: %s", message.c_str());
         stopSessions();
         running_ = false;
         state_.connection = PlayConnectionState::Error;
@@ -240,6 +293,10 @@ private:
     }
 
     void failRunning(const std::string& message) {
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+        logTraffic();
+        MARIO_RUNTIME_LOG("network", "%s session failed: %s", roleName(), message.c_str());
+#endif
         stopSessions();
         running_ = false;
         state_.connected = false;
@@ -291,15 +348,25 @@ private:
         PlaySessionEvent translated;
         switch (event.type) {
         case EventType::Connected:
+            if (serverEvent) {
+                MARIO_RUNTIME_LOG("network", "Host accepted client (player=%" PRIu32 ", port=%u)",
+                                  static_cast<std::uint32_t>(event.player_id), static_cast<unsigned>(state_.port));
+            } else {
+                MARIO_RUNTIME_LOG("network", "Client connected to host (port=%u)", static_cast<unsigned>(state_.port));
+            }
             translated.kind = PlaySessionEventKind::Connected;
             translated.message = serverEvent ? "Local client connected to server" : "Connected to local server";
             break;
         case EventType::Disconnected:
+            MARIO_RUNTIME_LOG("network", "%s observed disconnect (player=%" PRIu32 ")", serverEvent ? "host" : "client",
+                              static_cast<std::uint32_t>(event.player_id));
             translated.kind = PlaySessionEventKind::Disconnected;
             translated.message = "Play-session peer disconnected";
             runtimeEventError_ = translated.message;
             break;
         case EventType::PlayerAssigned:
+            MARIO_RUNTIME_LOG("network", "Client assigned player %" PRIu32 "; ready to play (port=%u)",
+                              static_cast<std::uint32_t>(event.player_id), static_cast<unsigned>(state_.port));
             translated.kind = PlaySessionEventKind::PlayerAssigned;
             translated.message = "Assigned player " + std::to_string(event.player_id);
             break;
@@ -310,7 +377,12 @@ private:
             state_.latestError = translated.message;
             runtimeEventError_ = translated.message;
             break;
-        case EventType::SnapshotReceived: return;
+        case EventType::SnapshotReceived:
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+            ++snapshotsReceived_;
+            latestReceivedTick_ = event.tick;
+#endif
+            return;
         case EventType::Started:
         case EventType::Stopped:
             translated.kind = PlaySessionEventKind::Information;
@@ -328,6 +400,13 @@ private:
     std::unique_ptr<ServerSession> server_;
     std::unique_ptr<ClientSession> client_;
     std::vector<PlaySessionEvent> events_;
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+    double trafficSeconds_ = 0.0;
+    unsigned inputSubmissions_ = 0;
+    unsigned snapshotsReceived_ = 0;
+    unsigned hostTicks_ = 0;
+    std::uint64_t latestReceivedTick_ = 0;
+#endif
 };
 
 #endif

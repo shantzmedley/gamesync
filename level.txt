@@ -14,7 +14,7 @@
       },
       "id": 1,
       "kind": "2d",
-      "name": "Main",
+      "name": "Light World",
       "objects": [
         {
           "UniqueId": 3,
@@ -217,7 +217,7 @@
       },
       "id": 7,
       "kind": "2d",
-      "name": "Scene 3",
+      "name": "Dark World",
       "objects": [
         {
           "UniqueId": 1,

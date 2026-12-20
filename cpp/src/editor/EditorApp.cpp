@@ -22,6 +22,7 @@
 #include <imgui_internal.h>
 
 #include "GpuRenderer.hpp"
+#include "mario/RuntimeLog.hpp"
 #include "mario/core/World.hpp"
 #include "mario/editor/EditorSession.hpp"
 #include "mario/editor/Viewport.hpp"
@@ -109,9 +110,12 @@ struct EditorApp::Impl {
     }
 
     void initialize() {
+        MARIO_RUNTIME_LOG("engine", "Editor initialization started");
         if (!SDL_Init(SDL_INIT_VIDEO)) { sdlFailure("SDL_Init failed"); }
         sdlInitialized = true;
+        MARIO_RUNTIME_LOG("engine", "SDL video initialized");
         if (SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
+            MARIO_RUNTIME_LOG("engine", "SDL gamepad subsystem initialized");
             refreshGamepad();
         } else {
             std::cerr << "Gamepad initialization failed: " << SDL_GetError() << '\n';
@@ -124,6 +128,7 @@ struct EditorApp::Impl {
         if (!SDL_ClaimWindowForGPUDevice(device, window)) { sdlFailure("SDL_ClaimWindowForGPUDevice failed"); }
         windowClaimed = true;
         SDL_SetGPUSwapchainParameters(device, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
+        MARIO_RUNTIME_LOG("engine", "Window and GPU initialized (driver=%s)", SDL_GetGPUDeviceDriver(device));
 
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
@@ -155,6 +160,7 @@ struct EditorApp::Impl {
             throw std::runtime_error("ImGui SDL GPU backend initialization failed");
         }
         imguiRendererInitialized = true;
+        MARIO_RUNTIME_LOG("engine", "ImGui context, fonts and backends initialized");
 
         renderer = std::make_unique<GpuRenderer>(device, shaderDirectory(), session->paths().spriteSheet());
         const auto& lanternSheet = session->lanternSeedSprite().texture.resolvedPath;
@@ -165,6 +171,9 @@ struct EditorApp::Impl {
         if (std::filesystem::is_regular_file(maskSheet)) {
             maskWardenBinding = renderer->spriteTextureBinding(maskSheet);
         }
+        MARIO_RUNTIME_LOG("engine",
+                          "Renderer and shaders initialized (Lantern Seed texture=%s, Mask Warden texture=%s)",
+                          lanternSeedBinding ? "loaded" : "missing", maskWardenBinding ? "loaded" : "missing");
         session->loadLevel();
 
         portInput = runOptions.port;
@@ -174,6 +183,8 @@ struct EditorApp::Impl {
         } else if (runOptions.autoPlay == AutoPlayMode::Join) {
             session->startJoin(runOptions.joinHost, runOptions.port);
         }
+        MARIO_RUNTIME_LOG("engine", "Editor initialized; entering frame loop (Play available=%s)",
+                          session->playAvailable() ? "yes" : "no");
     }
 
     void refreshGamepad() {
@@ -756,6 +767,7 @@ struct EditorApp::Impl {
     void shutdown() noexcept {
         if (shutdownComplete) { return; }
         shutdownComplete = true;
+        MARIO_RUNTIME_LOG("engine", "Editor shutdown started");
         if (session->playing()) { session->stopPlay(); }
         if (device != nullptr) { SDL_WaitForGPUIdle(device); }
         if (imguiPlatformInitialized) {
@@ -788,6 +800,7 @@ struct EditorApp::Impl {
             SDL_Quit();
             sdlInitialized = false;
         }
+        MARIO_RUNTIME_LOG("engine", "Editor shutdown complete");
     }
 
     std::unique_ptr<EditorSession> session;

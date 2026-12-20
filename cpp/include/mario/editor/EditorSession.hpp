@@ -238,6 +238,17 @@ private:
     void reportStartFailure(const std::string& error, const char* fallback);
     void processScriptTriggers();
     void seedOverlappingScripts();
+    [[nodiscard]] const char* maskWardenAnimationId() const noexcept;
+#ifdef MARIO_ENABLE_RUNTIME_LOGGING
+    void logSceneActivity(bool starting) const;
+    void logFinishedAnimations(double previousElapsed) const;
+    void updatePlayerAnimationLog();
+    void stopPlayerAnimationLog();
+    void logPlayStopped();
+
+    std::optional<std::uint32_t> loggedAnimatedPlayer_;
+    std::string loggedPlayerAnimation_;
+#endif
 
     std::unique_ptr<core::ILevelStore> store_;
     core::Level level_;

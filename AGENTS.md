@@ -13,7 +13,7 @@ The GitHub repository is `shantzmedley/gamesync`; the local checkout folder and 
 - `CMakeLists.txt` / `CMakePresets.json` — Build configuration and presets (`windows-x64-debug`, `windows-x64-release`, `wsl2-debug`, `wsl2-release`).
 - `level.txt` — The checked-in multi-scene level file (`schemaVersion: 2`).
 - `assets/images/spritesheet.png` — Neutral square texture that retains the legacy 224x32 sheet layout (14 columns of 16x16 tiles) so existing tile UVs and `playerTile` values still work. The 2D palette exposes one Square entry and a separate Lantern Seed entry; both support dragging into the viewport or clicking to place.
-- `assets/sprites/lantern_seed.blend` — Original 2D Lantern Seed character and its one-second idle loop, authored in the `Lantern Seed - Idle` scene. Run `assets/sprites/export_lantern_seed.py` in Blender's Scripting workspace with this file open to regenerate `lantern_seed_idle.png` (60 transparent 64x64 frames at 60 fps). Both checked-in 2D scenes use it as the player sprite at the standard 32x32 world-unit size; `Main` also contains a placeable sample at the same size.
+- `assets/sprites/lantern_seed.blend` — Original 2D Lantern Seed character and its one-second idle loop, authored in the `Lantern Seed - Idle` scene. Run `assets/sprites/export_lantern_seed.py` in Blender's Scripting workspace with this file open to regenerate `lantern_seed_idle.png` (60 transparent 64x64 frames at 60 fps). Both checked-in 2D scenes use it as the player sprite at the standard 32x32 world-unit size; `Light World` also contains a placeable sample at the same size.
 - `assets/sprites/mask_warden_{idle,move}_{down,up,left,right}.png` — Four-direction player sprites, rendered from `assets/models/mask_warden.blend` by `assets/sprites/export_mask_warden.py`. Each horizontal sheet contains 18 transparent 128x128 frames sampled from a 90-frame, 30 fps loop and plays at 6 fps. The palette supports placing an idle-down Mask Warden in 2D scenes; the player palette's Mask Warden button selects this appearance per scene. Only the local player switches direction and idle/move, while remote players use the stored idle-down sprite.
 - 2D player appearance is stored per scene as an optional `playerSprite` using the same sprite JSON format as a SpriteRenderer's `sprite` (including the optional `animation`). The local player keeps the starting 2D scene's appearance during Play, including across scene changes; a Play session started in 3D uses the first 2D scene entered. **Use selected sprite** copies the selected object's sprite data, not its transform or ID; choosing Square in the player section clears the custom appearance.
 - `assets/models/*.obj` — Wavefront `.obj` (+ optional `.mtl` `Kd` diffuse colors) 3D models (e.g. exported from Blender) automatically discovered in 3D scenes via `EditorSession::availableModels()`, unit-normalized by `core::MeshAsset`, cached in `core::MeshAssetCache`, and serialized portably in `level.txt` under `"shape": "custom"` + `"model": "assets/models/<file>.obj"`.
@@ -50,9 +50,9 @@ Game-specific behaviors live one-per-file in `cpp/src/gamescripts/` and self-reg
 
 ## Current Scenes in `level.txt`
 
-- **Scene `1` (`Main`, `2d`)** — Active starting scene. Contains a square portal (`UniqueId: 3`, `(0, 384)`) targeting scene `7` (`Scene 3`).
+- **Scene `1` (`Light World`, `2d`)** — Active starting scene. Contains a square portal (`UniqueId: 3`, `(0, 384)`) targeting scene `7` (`Dark World`).
 - **Scene `6` (`Scene 2`, `3d`)** — 3D scene with a cube.
-- **Scene `7` (`Scene 3`, `2d`)** — Contains a square portal (`UniqueId: 1`, `(864, 160)`) targeting scene `1` (`Main`).
+- **Scene `7` (`Dark World`, `2d`)** — Contains a square portal (`UniqueId: 1`, `(864, 160)`) targeting scene `1` (`Light World`).
 
 ## Play Mode & Networking Notes
 
@@ -63,6 +63,8 @@ Game-specific behaviors live one-per-file in `cpp/src/gamescripts/` and self-reg
 - **Save-on-exit gotcha:** `mario_editor.exe` automatically saves `level.txt` on normal exit. Close any running `mario_editor.exe` before editing `level.txt` on disk or rebuilding `mario_editor.exe`, otherwise closing the old instance will overwrite `level.txt` with its stale in-memory state.
 
 ## Build & Test
+
+Runtime diagnostics are opt-in via `-DMARIO_ENABLE_RUNTIME_LOGGING=ON`. Use `mario/RuntimeLog.hpp` for event logs; guard any log-only state or work with `#ifdef MARIO_ENABLE_RUNTIME_LOGGING`. Keep frame-loop logging transition-based or aggregated, and label network counters as observations at the SyncVibe API boundary rather than packet counts.
 
 Windows clang/Visual Studio and MSVC Debug builds emit CodeView/PDB symbols (clang uses `-g -Xclang -gcodeview`). Use LLDB, not GDB: GDB cannot resolve this build's source breakpoints. In newer CLion versions, the toolbar's `Debug | GDB` dropdown selects a separate debugger profile per run configuration/CMake profile; choose LLDB there, even after changing the CMake toolchain to Visual Studio. The selection is stored in `.idea/workspace.xml` under `SelectedDebugProfileService`, separately from toolchains. Run versus Debug does not change the CMake build type or symbol flags; do not add `-gdwarf-4` globally to work around a debugger mismatch.
 

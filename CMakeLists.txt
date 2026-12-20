@@ -7,6 +7,7 @@ include(FetchContent)
 
 option(MARIO_BUILD_EDITOR "Build the SDL3 + Dear ImGui editor" ON)
 option(MARIO_BUILD_TESTS "Build Mario automated tests" ${BUILD_TESTING})
+option(MARIO_ENABLE_RUNTIME_LOGGING "Compile in diagnostic engine and network logs" OFF)
 
 get_filename_component(
     _mario_default_syncvibe_root
@@ -134,6 +135,7 @@ target_include_directories(mario_play PUBLIC cpp/include)
 target_compile_features(mario_play PUBLIC cxx_std_20)
 target_compile_definitions(mario_play PRIVATE
     MARIO_ENABLE_NETWORK_PLAY=$<BOOL:${MARIO_ENABLE_NETWORK_PLAY}>
+    $<$<BOOL:${MARIO_ENABLE_RUNTIME_LOGGING}>:MARIO_ENABLE_RUNTIME_LOGGING=1>
 )
 if(MARIO_ENABLE_NETWORK_PLAY)
     target_link_libraries(mario_play PRIVATE SyncVibe::Runtime)
@@ -160,6 +162,9 @@ target_link_libraries(
     PUBLIC Mario::Core Mario::Play
 )
 target_compile_features(mario_editor_integration PUBLIC cxx_std_20)
+target_compile_definitions(mario_editor_integration PUBLIC
+    $<$<BOOL:${MARIO_ENABLE_RUNTIME_LOGGING}>:MARIO_ENABLE_RUNTIME_LOGGING=1>
+)
 if(MSVC)
     target_compile_options(mario_editor_integration PRIVATE /W4 /permissive-)
 else()
