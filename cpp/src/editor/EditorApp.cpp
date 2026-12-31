@@ -35,7 +35,11 @@
 namespace mario::editor {
 namespace {
 
-enum class PaletteSprite { Square, LanternSeed, MaskWarden };
+enum class PaletteSprite { Square, LanternSeed, MaskWarden, Forest };
+struct SpriteSelection {
+    PaletteSprite kind;
+    std::size_t index = 0;
+};
 constexpr char SpriteDragPayload[] = "MARIO_PALETTE_SPRITE";
 
 [[noreturn]] void sdlFailure(const std::string& operation) {
@@ -170,6 +174,12 @@ struct EditorApp::Impl {
         const auto& maskSheet = session->maskWardenSprite().texture.resolvedPath;
         if (std::filesystem::is_regular_file(maskSheet)) {
             maskWardenBinding = renderer->spriteTextureBinding(maskSheet);
+        }
+        const auto& forest = session->forestSprites();
+        const auto tilesPerSheet = forest.size() / forestBindings.size();
+        for (std::size_t sheet = 0; sheet < forestBindings.size(); ++sheet) {
+            const auto& path = forest[sheet * tilesPerSheet].sprite.texture.resolvedPath;
+            if (std::filesystem::is_regular_file(path)) { forestBindings[sheet] = renderer->spriteTextureBinding(path); }
         }
         MARIO_RUNTIME_LOG("engine",
                           "Renderer and shaders initialized (Lantern Seed texture=%s, Mask Warden texture=%s)",
@@ -324,6 +334,17 @@ struct EditorApp::Impl {
             ImGui::SameLine();
             if (ui::toolbarButton(MARIO_ICON_STOP, "Stop", session->playing(), "Stop the play session")) {
                 session->stopPlay();
+            }
+            if (session->playing()) {
+                ImGui::SameLine();
+                bool scriptControl = session->playerControlMode() == PlayerControlMode::Script;
+                const bool hasController = session->hasPlayerControlScript();
+                ImGui::BeginDisabled(!hasController && !scriptControl);
+                if (ImGui::Checkbox("AI control", &scriptControl)) {
+                    session->setPlayerControlMode(scriptControl ? PlayerControlMode::Script : PlayerControlMode::Human);
+                }
+                ImGui::EndDisabled();
+                if (!hasController) { ImGui::SetItemTooltip("Attach Player Target Controller to a sprite in this scene"); }
             }
             ImGui::EndMenuBar();
         }
@@ -528,7 +549,7 @@ struct EditorApp::Impl {
                     ImGui::EndDisabled();
                 }
                 ImGui::Separator();
-                ImGui::TextDisabled("One scripted movement per sprite");
+                ImGui::TextDisabled("One script per sprite");
                 ImGui::EndPopup();
             }
         }
@@ -568,16 +589,17 @@ struct EditorApp::Impl {
         }
     }
 
-    void beginSpritePlacement(const PaletteSprite sprite) {
-        switch (sprite) {
+    void beginSpritePlacement(const SpriteSelection sprite) {
+        switch (sprite.kind) {
         case PaletteSprite::Square: session->beginPlacement(0); break;
         case PaletteSprite::LanternSeed: session->beginLanternSeedPlacement(); break;
         case PaletteSprite::MaskWarden: session->beginMaskWardenPlacement(); break;
+        case PaletteSprite::Forest: session->beginForestSpritePlacement(sprite.index); break;
         }
     }
 
     void placementSpriteButton(const char* label, const SDL_GPUTextureSamplerBinding* binding,
-                               const std::array<core::Vec2, 4>& coordinates, const PaletteSprite sprite,
+                               const std::array<core::Vec2, 4>& coordinates, const SpriteSelection sprite,
                                const bool selected) {
         if (spriteButton(label, binding, coordinates, selected)) { beginSpritePlacement(sprite); }
         ImGui::SetItemTooltip("%s", label);
@@ -585,6 +607,32 @@ struct EditorApp::Impl {
             ImGui::SetDragDropPayload(SpriteDragPayload, &sprite, sizeof(sprite));
             ImGui::TextUnformatted(label);
             ImGui::EndDragDropSource();
+        }
+    }
+
+    void renderForestPalette() {
+        constexpr const char* Themes[] = {"Light World forest ruins", "Dark World forest ruins"};
+        const auto& entries = session->forestSprites();
+        const auto tilesPerSheet = entries.size() / forestBindings.size();
+        for (std::size_t sheet = 0; sheet < forestBindings.size(); ++sheet) {
+            if (!ImGui::CollapsingHeader(Themes[sheet])) { continue; }
+            if (forestBindings[sheet] == nullptr) {
+                ui::hint("Forest ruins spritesheet not found in assets/sprites");
+                continue;
+            }
+            ImGui::PushID(Themes[sheet]);
+            const auto& style = ImGui::GetStyle();
+            const float stride = 32.0F + 2.0F * style.FramePadding.x + style.ItemSpacing.x;
+            const auto columns = std::clamp(static_cast<int>((ImGui::GetContentRegionAvail().x + style.ItemSpacing.x)
+                                                             / stride), 1, 8);
+            for (std::size_t tile = 0; tile < tilesPerSheet; ++tile) {
+                if (tile % static_cast<std::size_t>(columns) != 0) { ImGui::SameLine(); }
+                const auto index = sheet * tilesPerSheet + tile;
+                const auto& entry = entries[index];
+                placementSpriteButton(entry.label, forestBindings[sheet], entry.sprite.textureCoordinates,
+                                      {PaletteSprite::Forest, index}, session->pendingForestSprite(index));
+            }
+            ImGui::PopID();
         }
     }
 
@@ -628,24 +676,24 @@ struct EditorApp::Impl {
             ui::sectionHeader(MARIO_ICON_SPRITE, "Spritesheet palette");
             ui::hint("Drag to Game Viewport, or click to select");
             const auto squareCoordinates = core::spriteCoordinatesForTile(0);
-            placementSpriteButton("Square", renderer->spriteSheetBinding(), squareCoordinates, PaletteSprite::Square,
+            placementSpriteButton("Square", renderer->spriteSheetBinding(), squareCoordinates, {PaletteSprite::Square},
                                   session->pendingTile().has_value());
             if (lanternSeedBinding != nullptr) {
                 ImGui::SameLine();
                 placementSpriteButton("Lantern Seed", lanternSeedBinding, session->lanternSeedSprite().textureCoordinates,
-                                      PaletteSprite::LanternSeed, session->pendingLanternSeed());
+                                      {PaletteSprite::LanternSeed}, session->pendingLanternSeed());
             } else {
                 ui::hint("Lantern Seed spritesheet not found in assets/sprites");
             }
             if (maskWardenBinding != nullptr) {
                 ImGui::SameLine();
                 placementSpriteButton("Mask Warden", maskWardenBinding, session->maskWardenSprite().textureCoordinates,
-                                      PaletteSprite::MaskWarden, session->pendingMaskWarden());
+                                      {PaletteSprite::MaskWarden}, session->pendingMaskWarden());
             } else {
                 ui::hint("Mask Warden spritesheet not found in assets/sprites");
             }
-            if ((session->pendingTile() || session->pendingLanternSeed() || session->pendingMaskWarden()) &&
-                ImGui::Button("Cancel placement")) {
+            renderForestPalette();
+            if (session->hasPendingSpritePlacement() && ImGui::Button("Cancel placement")) {
                 session->cancelPlacement();
             }
 
@@ -710,8 +758,8 @@ struct EditorApp::Impl {
                                   1.0F - (mouse.y - topLeft.y) / displaySize.y * 2.0F};
         if (!session->is3D() && !session->editingLocked() && ImGui::BeginDragDropTarget()) {
             if (const auto* payload = ImGui::AcceptDragDropPayload(SpriteDragPayload);
-                payload != nullptr && payload->IsDelivery() && payload->DataSize == static_cast<int>(sizeof(PaletteSprite))) {
-                PaletteSprite sprite;
+                payload != nullptr && payload->IsDelivery() && payload->DataSize == static_cast<int>(sizeof(SpriteSelection))) {
+                SpriteSelection sprite{};
                 std::memcpy(&sprite, payload->Data, sizeof(sprite));
                 beginSpritePlacement(sprite);
                 session->click(pointer, aspect);
@@ -810,6 +858,7 @@ struct EditorApp::Impl {
     SDL_GPUDevice* device = nullptr;
     std::unique_ptr<GpuRenderer> renderer;
     const SDL_GPUTextureSamplerBinding* lanternSeedBinding = nullptr;
+    std::array<const SDL_GPUTextureSamplerBinding*, 2> forestBindings{};
     const SDL_GPUTextureSamplerBinding* maskWardenBinding = nullptr;
     ui::LoadedFonts fonts;
     std::string imguiIniPath;

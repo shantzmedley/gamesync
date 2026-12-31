@@ -189,6 +189,45 @@ void testMaskWardenPlacement() {
     session->stopPlay();
 }
 
+void testForestSpritePlacement() {
+    Fixture fixture;
+    auto session = fixture.makeSession();
+    const auto& palette = session->forestSprites();
+    REQUIRE(palette.size() == 64);
+    if (palette.size() != 64) { return; }
+
+    constexpr std::size_t LightFloor = 16;
+    constexpr std::size_t DarkArch = 32 + 26;
+    session->beginForestSpritePlacement(DarkArch);
+    REQUIRE(session->pendingForestSprite(DarkArch));
+    const auto preview = session->renderSprites(core::Vec2{395.0F, 340.0F});
+    REQUIRE(preview.size() == 1);
+    if (!preview.empty()) {
+        REQUIRE(preview.front().preview);
+        REQUIRE(preview.front().texturePath.filename() == "forest_ruins_dark.png");
+        REQUIRE(preview.front().size.x == 128.0F);
+        REQUIRE(preview.front().textureCoordinates[2].x == 0.25F);
+    }
+
+    session->click({0.0F, 0.0F}, Aspect);
+    REQUIRE(!session->hasPendingSpritePlacement());
+    session->beginForestSpritePlacement(LightFloor);
+    session->click({0.0F, 0.0F}, Aspect);
+    REQUIRE(session->save());
+    REQUIRE(session->loadLevel());
+
+    const auto sprites = session->renderSprites();
+    REQUIRE(sprites.size() == 2);
+    if (sprites.size() == 2) {
+        REQUIRE(sprites[0].texturePath.filename() == "forest_ruins_light.png");
+        REQUIRE(sprites[0].size.x == 64.0F && sprites[0].zIndex < sprites[1].zIndex);
+        REQUIRE(sprites[1].texturePath.filename() == "forest_ruins_dark.png");
+        REQUIRE(sprites[1].size.x == 128.0F);
+        REQUIRE(sprites[1].textureCoordinates[2].x == 0.25F);
+        REQUIRE(sprites[1].position.x == 384.0F && sprites[1].position.y == 320.0F);
+    }
+}
+
 void testMaskWardenPlayerAnimation() {
     Fixture fixture;
     auto session = fixture.makeSession();
@@ -500,6 +539,57 @@ void testScriptedComponents() {
     REQUIRE(near(sprite.position.x, expected.x + object->transform.position.x, 0.01F));
     REQUIRE(near(sprite.position.y, expected.y + object->transform.position.y, 0.01F));
     session->stopPlay();
+}
+
+void testScriptControlledPlayer() {
+    Fixture fixture;
+    auto session = fixture.makeSession();
+    REQUIRE(session->startLocalPlay());
+    REQUIRE(!session->hasPlayerControlScript());
+    REQUIRE(!session->setPlayerControlMode(PlayerControlMode::Script));
+    REQUIRE(session->playerControlMode() == PlayerControlMode::Human);
+    session->stopPlay();
+
+    session->beginPlacement(0);
+    session->clickAt({128.0F, 0.0F});
+    auto* controller = session->selectedObject();
+    REQUIRE(controller != nullptr);
+    controller->name = "User";
+
+    auto* script = session->addScriptedToSelected("mario.components.PlayerTargetController");
+    REQUIRE(script != nullptr);
+    REQUIRE(script->properties.at("arrivalRadius") == 16.0F);
+    REQUIRE(session->hasPlayerControlScript());
+    REQUIRE(session->startLocalPlay());
+    REQUIRE(session->playerControlMode() == PlayerControlMode::Human);
+    REQUIRE(session->setPlayerControlMode(PlayerControlMode::Script));
+
+    ViewportInputState input;
+    input.focused = true;
+    input.moveLeft = true;
+    session->submitInput(input);
+    session->update(1.0F);
+    auto players = session->renderPlayers();
+    REQUIRE(players.size() == 1);
+    REQUIRE(near(players.front().position.x, 120.0F));
+    REQUIRE(near(players.front().position.y, 0.0F));
+
+    session->submitInput(input);
+    session->update(1.0F);
+    players = session->renderPlayers();
+    REQUIRE(players.size() == 1);
+    REQUIRE(near(players.front().position.x, 120.0F));
+
+    REQUIRE(session->setPlayerControlMode(PlayerControlMode::Human));
+    session->submitInput(input);
+    session->update(1.0F);
+    players = session->renderPlayers();
+    REQUIRE(players.size() == 1);
+    REQUIRE(near(players.front().position.x, 0.0F));
+    REQUIRE(near(players.front().position.y, 0.0F));
+
+    session->stopPlay();
+    REQUIRE(session->playerControlMode() == PlayerControlMode::Human);
 }
 
 void testPlayLifecycleAndEditingLock() {
@@ -1076,6 +1166,7 @@ int main() {
     testPlaceSelectAndSave();
     testAnimatedSpritePlayback();
     testMaskWardenPlacement();
+    testForestSpritePlacement();
     testMaskWardenPlayerAnimation();
     testPlayerAppearanceAcrossScenes();
     testDeleteSelected();
@@ -1090,6 +1181,7 @@ int main() {
     testScenariosWithFakeNetwork();
     testScenesAnd3DEditing();
     testScriptedComponents();
+    testScriptControlledPlayer();
     testSceneRendering();
     testNetworkedScenes();
     testScenePortalTransitions();

@@ -24,6 +24,7 @@ struct ScriptProperty {
 struct ScriptContext {
     core::StableId currentSceneId = 0;
     core::Vec2 playerPosition{};
+    core::Vec2 controllerPosition{};
     std::function<void(core::StableId sceneId)> switchScene;
 };
 
@@ -42,6 +43,9 @@ struct ScriptDescriptor {
     // Called once when the local player begins touching the sprite during 2D
     // Play. May be empty for movement-only scripts.
     std::function<void(const std::map<std::string, float>& properties, const ScriptContext& context)> onPlayerTouch;
+    // Called to produce movement axes for the local player when script control
+    // is enabled. May be empty for scripts that do not control the player.
+    std::function<core::Vec2(const std::map<std::string, float>& properties, const ScriptContext& context)> playerInput;
 };
 
 // Collects every scripted behavior available to the editor. Behaviors

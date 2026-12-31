@@ -154,6 +154,36 @@ EditorSession::EditorSession(std::unique_ptr<core::ILevelStore> store, std::uniq
                                                                           MaskWardenFrameSize, MaskWardenFrameSize);
     maskWardenSprite_.animation =
         core::SpriteAnimation{MaskWardenFrameSize, MaskWardenFrameSize, MaskWardenFrameCount, 6.0F, true};
+
+    constexpr int Cell = 64;
+    constexpr int Columns = 8;
+    constexpr int Rows = 4;
+    constexpr const char* Labels[] = {
+        "Paving island", "Path north end", "Path east end", "Path north-east",
+        "Path south end", "Path north-south", "Path south-east", "Path east junction",
+        "Path west end", "Path north-west", "Path east-west", "Path north junction",
+        "Path south-west", "Path west junction", "Path south junction", "Crossroads",
+        "Forest floor", "Grass tufts", "Wildflower floor", "Mossy floor",
+        "Spire tree", "Canopy tree", "Boulders", "Bloom cluster",
+        "Ruined pillar", "Broken wall", "Portal arch", "Spring pool",
+        "Wayside shrine", "Trail lantern", "Portal seal", "Ferns",
+    };
+    constexpr int Sizes[] = {96, 112, 64, 48, 64, 80, 128, 128, 96, 48, 32, 48};
+    static_assert(std::size(Labels) == Columns * Rows);
+    for (const char* theme : {"light", "dark"}) {
+        const std::string sheet = std::string{"forest_ruins_"} + theme;
+        const core::TextureReference texture{sheet, paths().assetsRoot() / "sprites" / (sheet + ".png"),
+                                             Columns * Cell, Rows * Cell};
+        for (std::size_t tile = 0; tile < std::size(Labels); ++tile) {
+            const float size = tile < 20 ? 64.0F : static_cast<float>(Sizes[tile - 20]);
+            core::Sprite sprite;
+            sprite.width = sprite.height = Cell;
+            sprite.texture = texture;
+            sprite.textureCoordinates = core::spriteCoordinatesForTile(tile, texture.pixelWidth, texture.pixelHeight,
+                                                                       Cell, Cell);
+            forestSprites_.push_back({Labels[tile], std::move(sprite), size, tile < 20 ? -10 : 0});
+        }
+    }
 }
 
 bool EditorSession::loadLevel() {
@@ -266,6 +296,9 @@ bool EditorSession::switchScene(const StableId id) {
                       activeScene().name.c_str());
     clearSceneState();
     bindPlayScene();
+    const bool lostPlayerControlScript =
+        play_.running() && playerControlMode_ == PlayerControlMode::Script && !hasPlayerControlScript();
+    if (lostPlayerControlScript) { playerControlMode_ = PlayerControlMode::Human; }
     if (play_.running()) {
         if (!is3D() && !playPlayerAppearanceInitialized_) { capturePlayerAppearance(); }
 #ifdef MARIO_ENABLE_RUNTIME_LOGGING
@@ -277,6 +310,7 @@ bool EditorSession::switchScene(const StableId id) {
         overlappingScripts_.clear();
     }
     status_ = "Switched to scene '" + level_.activeScene().name + "'";
+    if (lostPlayerControlScript) { status_ += " (no player-control script here; switched to Human)"; }
     return true;
 }
 
@@ -360,30 +394,52 @@ void EditorSession::beginPlacement(const std::size_t tileIndex) {
 }
 
 void EditorSession::beginLanternSeedPlacement() {
-    if (editingLocked() || is3D()) { return; }
-    pendingMesh_.reset();
-    pendingModel_.reset();
-    pendingTile_.reset();
-    pendingSprite_ = SpriteAsset::LanternSeed;
-    status_ = "Lantern Seed selected; click the viewport to place";
+    beginSpritePlacement(LanternSeedSlot);
 }
 
 void EditorSession::beginMaskWardenPlacement() {
+    beginSpritePlacement(MaskWardenSlot);
+}
+
+void EditorSession::beginForestSpritePlacement(const std::size_t index) {
+    if (index >= forestSprites_.size()) {
+        status_ = "Forest sprite is not in the palette";
+        return;
+    }
+    beginSpritePlacement(FirstForestSlot + index);
+}
+
+EditorSession::SpritePlacement EditorSession::spritePlacement(const std::size_t slot) const {
+    if (slot == LanternSeedSlot) { return {&lanternSeedSprite_, "Lantern Seed"}; }
+    if (slot == MaskWardenSlot) { return {&maskWardenSprite_, "Mask Warden"}; }
+    const auto& entry = forestSprites_[slot - FirstForestSlot];
+    return {&entry.sprite, entry.label, entry.size, entry.layer};
+}
+
+void EditorSession::beginSpritePlacement(const std::size_t slot) {
     if (editingLocked() || is3D()) { return; }
     pendingMesh_.reset();
     pendingModel_.reset();
     pendingTile_.reset();
-    pendingSprite_ = SpriteAsset::MaskWarden;
-    status_ = "Mask Warden selected; click the viewport to place";
+    pendingSprite_ = slot;
+    status_ = std::string{spritePlacement(slot).label} + " selected; click the viewport to place";
 }
 
 const core::Sprite& EditorSession::lanternSeedSprite() const noexcept { return lanternSeedSprite_; }
 
 const core::Sprite& EditorSession::maskWardenSprite() const noexcept { return maskWardenSprite_; }
 
-bool EditorSession::pendingLanternSeed() const noexcept { return pendingSprite_ == SpriteAsset::LanternSeed; }
+bool EditorSession::pendingLanternSeed() const noexcept {
+    return pendingSprite_ == LanternSeedSlot;
+}
 
-bool EditorSession::pendingMaskWarden() const noexcept { return pendingSprite_ == SpriteAsset::MaskWarden; }
+bool EditorSession::pendingMaskWarden() const noexcept {
+    return pendingSprite_ == MaskWardenSlot;
+}
+
+bool EditorSession::pendingForestSprite(const std::size_t index) const noexcept {
+    return index < forestSprites_.size() && pendingSprite_ == FirstForestSlot + index;
+}
 
 std::optional<std::size_t> EditorSession::pendingTile() const noexcept { return pendingTile_; }
 
@@ -392,10 +448,11 @@ GameObject* EditorSession::placeAt(const Vec2 worldPosition) {
     const Vec2 snapped{snapToGrid(worldPosition.x, snapStep_), snapToGrid(worldPosition.y, snapStep_)};
     auto& placed = [&]() -> GameObject& {
         if (!pendingSprite_) { return world().createSpriteObject(*pendingTile_, snapped, paths().spriteSheet()); }
-        if (*pendingSprite_ == SpriteAsset::LanternSeed) {
-            return world().createSpriteObject(lanternSeedSprite_, snapped, "Lantern Seed");
-        }
-        return world().createSpriteObject(maskWardenSprite_, snapped, "Mask Warden");
+        const auto placement = spritePlacement(*pendingSprite_);
+        auto& object = world().createSpriteObject(*placement.sprite, snapped, placement.label);
+        object.transform.scale = {placement.size, placement.size, placement.size};
+        object.zIndex = placement.layer;
+        return object;
     }();
 #ifdef MARIO_ENABLE_RUNTIME_LOGGING
     logObject("added", level_.activeSceneId(), placed);
@@ -653,6 +710,32 @@ bool EditorSession::canStartPlay() const noexcept { return levelLoaded_ && play_
 
 bool EditorSession::playReplicatesScenes() const noexcept { return play_.replicatesScenes(); }
 
+PlayerControlMode EditorSession::playerControlMode() const noexcept { return playerControlMode_; }
+
+bool EditorSession::hasPlayerControlScript() const {
+    return std::any_of(world().objects().begin(), world().objects().end(), [](const GameObject& object) {
+        const auto* scripted = object.scriptedMovement();
+        const auto* descriptor =
+            scripted == nullptr ? nullptr : gamescripts::ScriptRegistry::instance().find(scripted->typeName);
+        return descriptor != nullptr && static_cast<bool>(descriptor->playerInput);
+    });
+}
+
+bool EditorSession::setPlayerControlMode(const PlayerControlMode mode) {
+    if (!play_.running()) {
+        status_ = "Player control mode can only be changed during Play";
+        return false;
+    }
+    if (mode == PlayerControlMode::Script && !hasPlayerControlScript()) {
+        status_ = "Add a Player Target Controller to a sprite in the active scene first";
+        return false;
+    }
+    if (playerControlMode_ == mode) { return true; }
+    playerControlMode_ = mode;
+    status_ = mode == PlayerControlMode::Script ? "Script player control enabled" : "Human player control enabled";
+    return true;
+}
+
 void EditorSession::onPlayStarted(std::string message) {
     pendingTile_.reset();
     pendingSprite_.reset();
@@ -663,6 +746,7 @@ void EditorSession::onPlayStarted(std::string message) {
     playerAnimationStarted_ = 0.0;
     playerFacing_ = PlayerFacing::Down;
     playerMoving_ = false;
+    playerControlMode_ = PlayerControlMode::Human;
     playPlayerSprite_.reset();
     playPlayerAppearanceInitialized_ = false;
     if (!is3D()) { capturePlayerAppearance(); }
@@ -727,6 +811,7 @@ void EditorSession::stopPlay() {
     if (play_.running()) { logPlayStopped(); }
 #endif
     play_.stop();
+    playerControlMode_ = PlayerControlMode::Human;
     overlappingScripts_.clear();
     playPlayerSprite_.reset();
     playPlayerAppearanceInitialized_ = false;
@@ -859,9 +944,35 @@ void EditorSession::processScriptTriggers() {
     overlappingScripts_ = std::move(currentlyOverlapping);
 }
 
+Vec2 EditorSession::scriptedPlayerInput() const {
+    const auto players = play_.runtimePlayers();
+    const auto localPlayer = std::find_if(players.begin(), players.end(), [](const RuntimePlayerProxy& player) {
+        return player.local;
+    });
+    if (localPlayer == players.end()) { return {}; }
+
+    gamescripts::ScriptContext context;
+    context.currentSceneId = level_.activeSceneId();
+    context.playerPosition = {localPlayer->x, localPlayer->y};
+    for (const auto& object : world().objects()) {
+        const auto* scripted = object.scriptedMovement();
+        const auto* descriptor =
+            scripted == nullptr ? nullptr : gamescripts::ScriptRegistry::instance().find(scripted->typeName);
+        if (descriptor == nullptr || !descriptor->playerInput) { continue; }
+        context.controllerPosition = object.transform.position.xy();
+        return descriptor->playerInput(scripted->properties, context);
+    }
+    return {};
+}
+
 void EditorSession::submitInput(const ViewportInputState& input) {
     if (!play_.running()) { return; }
-    auto direction = normalizedViewportInput(input, true);
+    auto direction = playerControlMode_ == PlayerControlMode::Script
+                         ? scriptedPlayerInput()
+                         : [&] {
+                               const auto humanInput = normalizedViewportInput(input, true);
+                               return Vec2{humanInput.x, humanInput.y};
+                           }();
     const bool moving = direction.x != 0.0F || direction.y != 0.0F;
     auto facing = playerFacing_;
     if (moving) {
@@ -889,7 +1000,7 @@ void EditorSession::submitInput(const ViewportInputState& input) {
         direction = {direction.x * std::cos(yaw) - direction.y * std::sin(yaw),
                      direction.x * std::sin(yaw) + direction.y * std::cos(yaw)};
     }
-    play_.submitInput(direction);
+    play_.submitInput({direction.x, direction.y});
 }
 
 double EditorSession::playElapsedSeconds() const noexcept { return playElapsed_; }
@@ -1034,7 +1145,9 @@ std::vector<RenderSprite> EditorSession::renderSprites(const std::optional<Vec2>
         RenderSprite preview;
         preview.position = {snapToGrid(hoverWorld->x, snapStep_), snapToGrid(hoverWorld->y, snapStep_)};
         if (pendingSprite_) {
-            const auto& sprite = *pendingSprite_ == SpriteAsset::LanternSeed ? lanternSeedSprite_ : maskWardenSprite_;
+            const auto placement = spritePlacement(*pendingSprite_);
+            const auto& sprite = *placement.sprite;
+            preview.size = {placement.size, placement.size};
             preview.textureCoordinates = sprite.textureCoordinates;
             preview.texturePath = sprite.texture.resolvedPath;
         } else {

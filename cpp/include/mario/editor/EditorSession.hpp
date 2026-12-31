@@ -96,6 +96,8 @@ struct RenderPlayer {
     core::Color color{};
 };
 
+enum class PlayerControlMode { Human, Script };
+
 // All editor state and behavior, independent of SDL, ImGui, the GPU and the
 // file system. Dependencies (level storage, network session) are injected.
 class EditorSession {
@@ -137,6 +139,16 @@ public:
     void beginPlacement(std::size_t tileIndex);
     void beginLanternSeedPlacement();
     void beginMaskWardenPlacement();
+    struct ForestSprite {
+        const char* label;
+        core::Sprite sprite;
+        float size;
+        int layer;
+    };
+    void beginForestSpritePlacement(std::size_t index);
+    [[nodiscard]] const std::vector<ForestSprite>& forestSprites() const noexcept { return forestSprites_; }
+    [[nodiscard]] bool pendingForestSprite(std::size_t index) const noexcept;
+    [[nodiscard]] bool hasPendingSpritePlacement() const noexcept { return pendingTile_ || pendingSprite_; }
     [[nodiscard]] const core::Sprite& lanternSeedSprite() const noexcept;
     [[nodiscard]] const core::Sprite& maskWardenSprite() const noexcept;
     [[nodiscard]] bool pendingLanternSeed() const noexcept;
@@ -208,6 +220,9 @@ public:
     void stopPlay();
     void update(float deltaSeconds);
     void submitInput(const ViewportInputState& input);
+    [[nodiscard]] PlayerControlMode playerControlMode() const noexcept;
+    [[nodiscard]] bool hasPlayerControlScript() const;
+    bool setPlayerControlMode(PlayerControlMode mode);
     [[nodiscard]] double playElapsedSeconds() const noexcept;
     [[nodiscard]] PlaySessionState playState() const;
     [[nodiscard]] std::string playStatus() const;
@@ -227,7 +242,15 @@ public:
 
 private:
     enum class PlayerFacing { Down, Up, Left, Right };
-    enum class SpriteAsset { LanternSeed, MaskWarden };
+    enum SpriteSlot : std::size_t { LanternSeedSlot, MaskWardenSlot, FirstForestSlot };
+    struct SpritePlacement {
+        const core::Sprite* sprite;
+        const char* label;
+        float size = GridSize;
+        int layer = 0;
+    };
+    [[nodiscard]] SpritePlacement spritePlacement(std::size_t slot) const;
+    void beginSpritePlacement(std::size_t slot);
 
     void render2D(render::IRenderer& renderer, float aspect, std::optional<ViewPointer> hover) const;
     void render3D(render::IRenderer& renderer, float aspect, std::optional<ViewPointer> hover) const;
@@ -236,6 +259,7 @@ private:
     void onPlayStarted(std::string message);
     void capturePlayerAppearance();
     void reportStartFailure(const std::string& error, const char* fallback);
+    [[nodiscard]] core::Vec2 scriptedPlayerInput() const;
     void processScriptTriggers();
     void seedOverlappingScripts();
     [[nodiscard]] const char* maskWardenAnimationId() const noexcept;
@@ -255,12 +279,13 @@ private:
     EditorPlayIntegration play_;
     core::Sprite lanternSeedSprite_;
     core::Sprite maskWardenSprite_;
+    std::vector<ForestSprite> forestSprites_;
     std::optional<core::Sprite> playPlayerSprite_;
     std::size_t playPlayerTile_ = 0;
     bool playPlayerAppearanceInitialized_ = false;
     std::optional<core::StableId> selected_;
     std::optional<std::size_t> pendingTile_;
-    std::optional<SpriteAsset> pendingSprite_;
+    std::optional<std::size_t> pendingSprite_;
     std::optional<core::MeshShape> pendingMesh_;
     std::optional<std::filesystem::path> pendingModel_;
     core::MeshAssetCache meshCache_;
@@ -271,6 +296,7 @@ private:
     double playerAnimationStarted_ = 0.0;
     PlayerFacing playerFacing_ = PlayerFacing::Down;
     bool playerMoving_ = false;
+    PlayerControlMode playerControlMode_ = PlayerControlMode::Human;
     std::string status_ = "Initializing";
     bool levelLoaded_ = false;
 };

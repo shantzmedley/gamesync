@@ -149,9 +149,10 @@ C++-saved level in the old editor.
 
 The editor provides the `Inspector`, `gamesync`, and `Game Viewport` panels. The
 viewport is a resizable 16:9 render target with the original Y-up 1280x672
-world projection and camera origin `(-250, 0)`. Drag **Square** or **Lantern Seed**
-from the spritesheet palette onto the viewport, or click an entry and then click
-the viewport. Placement snaps to the grid, which defaults to 32 units. Save is
+world projection and camera origin `(-250, 0)`. Drag sprites from the palette
+onto the viewport, or click an entry and then click the viewport. The **Light
+World forest ruins** and **Dark World forest ruins** sections each contain 32
+tiles and props. Placement snaps to the grid, which defaults to 32 units. Save is
 available in the toolbar and also runs on normal exit. Saves are written and
 flushed to a unique sibling file before an atomic same-directory replacement;
 a pre-replace failure preserves the previous level. Save failures remain
@@ -159,6 +160,13 @@ visible, are logged to stderr, and make a normal editor exit return nonzero.
 Dear ImGui layout state is stored in SDL's per-user preference directory, not
 the repository. `--smoke-test` disables both level and ImGui-layout
 persistence, so it is safe to run from the checkout root.
+
+The included level starts in **Light World**. In Play, follow the trail north
+from the spawn and walk onto the glowing seal at the Gate of Leaves to enter
+**Dark World**. The opposite gate has the return seal. Scenery guides movement
+without blocking it. Open `assets/sprites/forest_ruins.blend` in Blender to
+inspect the source atlases. To update the PNGs, render each scene and save its
+image over the matching atlas.
 
 `Play` starts one local SyncVibe server on an ephemeral port and one loopback
 client. The toolbar shows endpoint, connection/assignment state, authoritative
